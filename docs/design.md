@@ -449,14 +449,18 @@ Intent: Monthly export for Finance (Q26 closed).
 Requirements:
 
 - R16.1 The export is generated on demand for a calendar month, by Management or Finance/HR, as a draft preview or as Finalise & Export Month.
-- R16.2 Included: approved regular hours and approved freelancer hours (approved overtime hours are held while R16.8 applies), by person and project; BHD project values (fixed-fee values are held, R16.9) and billable scope change amounts.
+- R16.2 Included: approved regular hours and approved freelancer hours (approved overtime hours are held by R16.8 until HR/Management confirms the overtime payout policy), by person and project; BHD project values (fixed-fee values are held, R16.9) and billable scope change amounts.
 - R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, all overtime requests and overtime-linked entries (R16.8), rejected overtime, and any BHD figure for a project not included in the period.
 - R16.4 Each entry appears once, in one category, with its work date (interim Q4). Across finalised batches, every approved record that is not held is exported exactly once.
 - R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time, the row count and `frozen_csv`, the exact CSV produced from the claimed rows.
-- R16.6 Format: CSV in the pilot (G3). While the overtime hold applies, the file has no overtime column (not a `0.00` one) and starts with a metadata line above the headers: "Overtime requests and overtime-linked time entries are excluded from this file pending HR/Management confirmation."
+- R16.6 Format: CSV in the pilot (G3). While the overtime hold applies, the file has no overtime column (not a `0.00` one) and starts with a metadata line above the headers: "NOTE: Overtime requests and overtime-linked time entries are excluded from this file pending HR/Management confirmation."
 - R16.7 A draft CSV download creates no batch, stamps nothing and locks nothing. It uses the same row filter and metadata line as Finalise.
-- R16.8 **INTERIM (D19, D30):** while the overtime policy questions are open (which figure is paid when worked and approved hours differ, either way; unlinked excess hours; overtime across a transfer), Finalise & Export Month claims only `time_entries` where `status === 'approved'`, `export_batch_id IS NULL`, `overtime_request_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included. All `overtime_requests` and all linked `time_entries` (`overtime_request_id IS NOT NULL`, adjustments included) stay unstamped (`export_batch_id = NULL`). It runs in one database transaction, locks each row it claims with `lockForUpdate()`, then sets `export_batch_id = $batch->id` and `version = version + 1` on each. In the same transaction it writes the CSV of the claimed rows to `export_batches.frozen_csv`, which is never changed afterwards. The hold does not catch excess hours logged without a request link: they export as regular hours. Holding overtime falls short of the intent, which has Finance include approved overtime hours in the monthly export.
-- R16.9 **INTERIM (D29):** until Finance/Management confirms the fixed-fee billing schedule, fixed-fee `budget_periods` are held: never stamped, and their BHD project values are left out of the CSV (`budget_periods` has no `export_batch_id` column yet; it is added with the schedule). This is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
+- R16.8 **INTERIM (D19, D30):** while the overtime policy questions are open (which figure is paid when worked and approved hours differ, either way; unlinked excess hours; overtime across a transfer), for hours, Finalise & Export Month claims only `time_entries` where `status === 'approved'`, `export_batch_id IS NULL`, `overtime_request_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included. All `overtime_requests` and all linked `time_entries` (`overtime_request_id IS NOT NULL`, adjustments included) stay unstamped (`export_batch_id = NULL`). It runs in one database transaction, locks each row it claims with `lockForUpdate()`, then sets `export_batch_id = $batch->id` and `version = version + 1` on each. In the same transaction it writes the CSV of the claimed rows to `export_batches.frozen_csv`, which is never changed afterwards. The hold does not catch excess hours logged without a request link: they export as regular hours. Holding overtime falls short of the intent, which has Finance include approved overtime hours in the monthly export.
+- R16.11 In the same transaction as R16.8, with `lockForUpdate()`, Finalise claims and stamps billable amounts (`export_batch_id = $batch->id`), with dates taken in `Asia/Bahrain`:
+  - `budget_periods` where `export_batch_id IS NULL`, the project's `budget_model` is `retainer`, `value_bhd IS NOT NULL` and `period_start <= batch.period_end`. A period with no value yet stays unstamped, so the value can still be entered and billed later (D8). `fixed_fee` periods stay unstamped (R16.9).
+  - `scope_changes` where `export_batch_id IS NULL`, `status = 'billed'`, `amount_bhd IS NOT NULL`, `client_approved_at IS NOT NULL` and both `DATE(decided_at)` and `DATE(client_approved_at)` are on or before `batch.period_end`.
+  - A scope change's `amount_bhd` is exported from its own row only. Billing it does not add to the period's `value_bhd`.
+- R16.9 **INTERIM (D29):** `budget_periods.export_batch_id` and `scope_changes.export_batch_id` exist. While the fixed-fee billing timing is open, `fixed_fee` `budget_periods` remain unstamped (`export_batch_id = NULL`) and their BHD project values are left out of the CSV. Once a `budget_period` or `scope_change` is stamped (`export_batch_id IS NOT NULL`), it cannot be deleted and its billing facts are permanently locked: `value_bhd` on a period; `amount_bhd`, `status`, `decided_at` and `client_approved_at` on a scope change. `base_hours` and the roll-over settings on a period stay editable. Leaving fixed-fee values out is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
 - R16.10 A finalised file is downloaded by batch, from `/exports/batches/{exportBatch}/download`. It streams `frozen_csv` as stored and never re-reads users, departments, projects or time entries, so later approvals and renames do not alter it.
 
 Acceptance criteria:
@@ -465,6 +469,9 @@ Acceptance criteria:
 - `it('exports each entry once with its work date')`.
 - `it('excludes pending and rejected rows')`.
 - `it('omits fixed-fee project values from the export while the billing schedule is open')`.
+- `it('stamps only the retainer periods that have started')`: April Finalise stamps the April retainer period with `$batch->id`, and leaves a fixed-fee period starting 2026-04-01 and a May retainer period starting 2026-05-01 with `export_batch_id === null`.
+- `it('exports a billed scope change once')`: a billed, client-approved scope change decided and approved on or before `period_end` is stamped, and is not in the next month's export.
+- `it('locks billed amounts but not hours after export')`: editing `value_bhd` on a stamped period or `amount_bhd` on a stamped scope change is refused, and editing `base_hours` on the stamped period succeeds.
 - `it('excludes any pay-rate, cost or margin column')`.
 - `it('records each finalisation with requester, period end and row count')`.
 - `it('leaves rows unlocked after a draft preview')`.
@@ -621,6 +628,8 @@ erDiagram
     USERS ||--o{ EXPORT_BATCHES : "finalises"
     EXPORT_BATCHES |o--o{ TIME_ENTRIES : "locks"
     EXPORT_BATCHES |o--o{ OVERTIME_REQUESTS : "locks"
+    EXPORT_BATCHES |o--o{ BUDGET_PERIODS : "locks billing"
+    EXPORT_BATCHES |o--o{ SCOPE_CHANGES : "locks billing"
     TIME_ENTRIES |o--o{ TIME_ENTRIES : "adjusts"
     TIME_ENTRIES |o--o| TIME_ENTRIES : "replaces"
     USERS |o--o{ TIME_ENTRIES : "creates (created_by)"
@@ -659,6 +668,7 @@ erDiagram
     BUDGET_PERIODS {
         bigint id PK
         bigint project_id FK
+        bigint export_batch_id FK "nullable"
         date period_start
         date period_end
         decimal base_hours "5,2"
@@ -670,6 +680,7 @@ erDiagram
     SCOPE_CHANGES {
         bigint id PK
         bigint project_id FK
+        bigint export_batch_id FK "nullable"
         bigint requested_by_user_id FK
         string description
         decimal planned_hours "5,2"
@@ -786,7 +797,7 @@ Constraints the diagram does not show (enforced in the application and tested):
 - `time_entries.department_id` is set at creation by the source rules above and is never updated.
 - `export_batches.frozen_csv` is a deliberate denormalisation: it stores a finished copy of the file so that historical payroll exports cannot drift when a user, department or project is renamed. It is `NOT NULL`. The batch row is needed before rows can be stamped, so it is inserted with an empty value and filled before the same transaction commits (R16.8).
 - `version` is `unsignedInteger`, default 1, and is incremented on every edit or transition (R10.15).
-- A row with an `export_batch_id` is never changed after it is stamped (R10.6).
+- A time entry or overtime request with an `export_batch_id` is never changed after it is stamped (R10.6). On `budget_periods` and `scope_changes` the stamp locks only the billing facts (R16.9).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
 - `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
 - `budget_alerts`: at most one open (`cleared_at` null) warning per budget period.
@@ -971,7 +982,7 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | — |
 | S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
 | S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
-| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history with per-batch download | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9). Banner: "Overtime requests and overtime-linked time entries are excluded from this file pending HR/Management confirmation." |
+| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history with per-batch download | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9). Banner: "NOTE: Overtime requests and overtime-linked time entries are excluded from this file pending HR/Management confirmation." |
 | S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
 | S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
 
