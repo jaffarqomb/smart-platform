@@ -1,6 +1,6 @@
 # Intent: Smart Platform
 
-Status: Approved, 2026-12-25. Based on a stakeholder interview the same day. Updated after approval with decisions on pilot scope (Q24–Q26), the overtime approval route (Q6, Q27), access for every role (Q14–Q17), approval of regular hours (Q28), hour budgets (Q13) and retainers (Q19).
+Status: Approved, 2026-12-25. Based on a stakeholder interview the same day. Updated after approval with decisions on pilot scope (Q24–Q26), the overtime approval route (Q6, Q27), access for every role (Q14–Q17), approval of regular hours (Q28), hour budgets (Q13), retainers (Q19), and narrowing Team Lead and Creative project budget visibility to rounded percentage only (D24, 2026-12-25).
 
 This document says what the platform is for and why. It contains no design. The only settled overtime rules are those under [Confirmed overtime policy](#confirmed-overtime-policy) and [Overtime approval route](#overtime-approval-route). Every other overtime or pay rule is listed under [Open questions](#open-questions) until HR/Management confirms it.
 
@@ -15,17 +15,17 @@ The agency runs projects, staff workload and finances on disconnected spreadshee
 This is an internal platform for one agency. Clients have no access. Headcounts are estimates, except Team Leads.
 
 | Role | People | Main use | Must not see |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Management / Founders | 2–3 | Project profitability, workload and overload, overtime and scope change decisions, agency financials. Approve project hours logged by Team Leads and Account Managers | No restrictions |
 | Account Managers | 3–5 | Create and track projects, set hour budgets, log scope changes, assign tasks, monitor hours against budget and deadline, approve freelancer hours on their projects. On their own projects, see and enter the BHD project value and BHD scope change amounts. On other Account Managers' projects, see tasks, hour budgets and logged hours | Project profit or margin, in the pilot or Phase 2; any BHD figure on other Account Managers' projects; salaries, hourly pay rates, overhead and payroll totals |
-| Team Leads | 4 (not counted in the creative team) | Oversee their department's tasks and logged hours, approve its regular hours, see hour budgets and 75% warnings for projects their department works on, rebalance tasks, review overtime requests before Management decides | Other departments' tasks and logged hours; any BHD figure, including margins, billing rates and overtime costs, in the pilot or Phase 2 |
-| Creative / Execution Team | 8–15 | View assigned tasks, update status, log daily hours, request overtime. On projects they work on, see total planned and used hours, and colleagues' tasks and statuses. See their own logged hours and the status of their overtime requests | Colleagues' individual logged hours and overtime; the 75% warning; any BHD figure, including project budgets, margins, billing rates and other people's pay |
+| Team Leads | 4 (not counted in the creative team) | Oversee their department's tasks and logged hours, approve its regular hours, see overall project budget consumption as a rounded percentage and 75% warnings for projects their department works on, rebalance tasks, review overtime requests before Management decides | Total used hours and total project hour budgets; other departments' tasks and logged hours; any BHD figure, including margins, billing rates and overtime costs, in the pilot or Phase 2 |
+| Creative / Execution Team | 8–15 | View assigned tasks (including estimated hours on their own assigned tasks only), update status, log daily hours, request overtime. On projects they work on, see overall project budget consumption as a plain rounded percentage (including values above 75%, without receiving the 75% warning alert or badge), and colleagues' task names and statuses. See their own logged hours and the status of their overtime requests | Total used hours and total project hour budgets; colleagues' task estimated hours; colleagues' individual logged hours and overtime; the 75% warning alert or badge; any BHD figure, including project budgets, margins, billing rates and other people's pay |
 | Finance / HR (one combined role) | 1–2 | See approved hours, approved overtime, and BHD project values and scope change amounts for all projects, and export them monthly to prepare payroll and invoices. See pay rates. In Phase 2, see profit margin per project and client. View and export only | Hours and overtime requests that are pending or not approved; internal creative task discussion and draft work |
 | Freelancers / Contractors | 2–5, occasional | View their own assigned tasks and the planned hours for those tasks, log hours on them, see their own logged hours | Project hour totals; colleagues' tasks; other projects; staff lists; any BHD figure |
 
 Staff are organized in departments (e.g. Design, Video/Motion, Copywriting/Content, Digital/Social), each with a Team Lead. People regularly work on several projects at once.
 
-The 75% hour-budget warning goes only to Management, Account Managers and Team Leads, because they can act on it.
+The 75% hour-budget warning alert and badge go only to Management, Account Managers and Team Leads, because they can act on it. Creatives see the plain percentage number, without the alert or badge.
 
 Margin is hidden from Account Managers because, on a project with only one or two people, margin and hours together could reveal someone's pay.
 
@@ -92,7 +92,7 @@ Every scope change is logged as a formal request **before** work on it starts. M
 Hours are logged daily and approved weekly:
 
 | Hours logged by | Approved by |
-|---|---|
+| --- | --- |
 | Creatives | Their department's Team Lead |
 | Freelancers | The project's Account Manager |
 | Team Leads and Account Managers | Management |
@@ -146,7 +146,7 @@ Rates, time off in lieu and eligibility for other roles are not confirmed.
 Each request goes to the person's Team Lead first. Management always makes the final decision.
 
 | Team Lead | What happens next |
-|---|---|
+| --- | --- |
 | Endorses | Goes to Management |
 | Declines to endorse | Still goes to Management, marked "not endorsed" with the Team Lead's reason |
 | Is away or has not responded yet | Management can approve or reject directly, with no waiting period. The record shows the endorsement was "skipped" |
@@ -171,7 +171,7 @@ The existing external payroll process remains the place where people are paid.
 In the pilot, this is limited to the 75% hour-budget warning, the combined workload view, and approving overtime without BHD figures. The rest is Phase 2.
 
 | Decision | When | What Management sees | What the platform does |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Catch budget and scope bleed | Daily, or when triggered | Hours used against completion, unbilled scope changes | Warns at 75% of the hour budget (pilot) or when a scope change is logged; recommends billing, absorbing or moving the deadline |
 | Rebalance workload | Daily / weekly | Planned and logged hours across projects, deadlines (pilot); consecutive overtime days (Phase 2) | Shows the combined workload (pilot); warns on overload and highlights people in the same department with spare capacity (Phase 2) |
 | Decide on overtime requests | Real time | Requester, project, reason, and whether the Team Lead endorsed, declined or was skipped (pilot); remaining margin in BHD (Phase 2, Management only, never Team Leads) | Lets Management approve or reject (pilot); shows projected margin impact and allows conversion to TOIL (Phase 2) |
@@ -211,7 +211,7 @@ In the pilot, this is limited to the 75% hour-budget warning, the combined workl
 Measured six months after launch. Baselines are estimates and should be measured before or during the pilot.
 
 | # | Metric | Today | Target |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | Unbilled labor per month | About BHD 400–600, partly unknown | Down at least 70%, to under BHD 150 (Q23) |
 | 2 | Time to notice a budget problem | Often 2–3 weeks, at month-end | Same day, with an automatic warning at 75% of allocated hours |
 | 3 | Overtime approved by Management before the work | About 30–40% | 95% or more |
@@ -242,7 +242,7 @@ Q19 is settled for the pilot (see [Monthly retainers](#monthly-retainers)); only
 ### Overtime and pay rules (resolve first)
 
 | # | Question | What we heard | Owner | Blocks |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Q1 | What are the overtime rates for weekdays, weekends and public holidays? | Not sure | HR / Management | Phase 2: overtime cost, live margin |
 | Q2 | What are the reduced Ramadan hours, who is eligible, and how is overtime calculated then? | Stated, unconfirmed: hours past the reduced threshold count. Threshold, eligibility and rate unknown | HR / Management | Overtime hours and cost in Ramadan |
 | Q4 | When hours pass both the daily and weekly limits, or fall on a weekend or holiday as well, how is double counting avoided? | Not discussed | HR / Management | Overtime hours, monthly export |
@@ -262,7 +262,7 @@ Q19 is settled for the pilot (see [Monthly retainers](#monthly-retainers)); only
 ### Projects and measurement
 
 | # | Question | Owner | Blocks |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Q18 | How is a project's completion percentage measured? | Management / Account Managers | Comparing hours used with progress |
 | Q19 | How is retainer revenue assigned to months and projects, including when hours roll over? | Finance / Management | Phase 2: margin |
 | Q20 | How are freelancer costs recorded when they bill per project rather than per hour? | Finance | Phase 2: margin, export |

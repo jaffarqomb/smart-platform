@@ -1,0 +1,924 @@
+# Design: Smart Platform, Version 1 pilot
+
+Status: Draft for review, 2026-12-25. Source of truth for intent: [docs/intent.md](./intent.md). Where this document and the intent disagree, the intent wins and this document must be corrected.
+
+Scope: the Version 1 pilot only. Everything the intent places in Phase 2 or later (BHD margin and profitability, pay rates and overtime cost, TOIL and financial benefit summaries, automated overload alerts, decision support beyond the 75% warning and the combined workload view, automatic BHD-to-hours conversion, real-time chat, leave management, Arabic) is excluded. No design is given for it.
+
+No application code is included in this document. Test criteria are written as Pest test names and Given/When/Then statements.
+
+---
+
+## 0. Stack and installed packages
+
+Checked against `composer.json` and `composer.lock` on this branch.
+
+| Component | Required in composer.json | Locked version | Status |
+| --- | --- | --- | --- |
+| Laravel framework | ^13.17 | v13.49.0 | Installed |
+| Livewire | ^4.4.12 | v4.4.13 | Installed |
+| Flux (free edition) | ^2.13.1 | v2.22.0 | Installed. Not Flux Pro. |
+| Filament | ^5.0 | v5.12.7 | Installed. Admin panel already exists at `/admin`. |
+| Pest | ^5.5 (dev) | v5.5.0 | Installed. `pestphp/pest-plugin-laravel` ^5.0 is in require-dev. |
+| Laravel Fortify | ^1.45.0 | v1.45.0 | Installed. Login, 2FA and passkeys are present. |
+| openspout | not required directly | v4.33.1 | Present in the lock file only (transitive). Use for XLSX only if it is declared, see gap G3. |
+
+Package gaps (no dependency changes are proposed here):
+
+- G1. **Flux Pro is not installed.** The free stub set has no date picker and no tabs component. Screens below use `flux:input type="date"` and sectioned cards instead.
+- G2. **No Pest browser plugin** (`pestphp/pest-plugin-browser` is absent). Acceptance tests are feature and Livewire tests. Browser-level checks are not part of this design.
+- G3. **No XLSX writer is declared.** The intent allows "CSV/Excel". This design delivers CSV in the pilot. Excel needs an approved dependency or the transitive openspout package to be declared.
+- G4. **No Sanctum, no spatie/laravel-permission.** Consistent with the no-API decision and with Laravel Policies. Nothing here requires them.
+- G5. **Not checked against framework documentation.** The `search-docs` tool was not available to this agent, so Livewire, Filament and Fortify behaviour described below is based on the locked versions and project files, not on verified documentation. Every such point is marked in the requirements that depend on it.
+
+Configuration facts that the design must change (configuration, not dependencies):
+
+- C1. `config/app.php` sets `timezone` to `UTC`. The pilot is for a Bahrain agency. The timezone must be set to the agency's zone before daily logging and weekly approval are built. The intent does not state the zone (see D12).
+- C2. `config/fortify.php` enables `Features::registration()`. The intent makes this an internal tool with no self-service sign-up. Registration must be turned off (see R1).
+- C3. `User` does not implement Filament's panel-access contract. Without it, any authenticated user can reach `/admin` (see R2 and section 6).
+
+---
+
+## 1. Unresolved-rules register
+
+The intent (Q numbers kept as in the intent) and this design's own open questions (D numbers) are listed in section 9. This section records how the pilot behaves while each overtime and pay question is still open. Every interim behaviour is marked **INTERIM** and is set by a configuration value where noted. No rate, multiplier, threshold or eligibility value is guessed.
+
+| Ref | Question (owner) | Pilot behaviour until answered | Where the answer plugs in | Blocks |
+| --- | --- | --- | --- | --- |
+| Q2 | Ramadan hours, eligibility, rate (HR/Mgmt) | **INTERIM:** the platform does not classify any hour as overtime automatically. Overtime exists only through approved requests (R11–R13). No Ramadan threshold exists. | An overtime classification setting, Phase 2 or a later pilot change | Overtime hours in Ramadan |
+| Q4 | Double counting across daily, weekly, weekend and holiday rules (HR/Mgmt) | **INTERIM:** each time entry carries at most one overtime request link. An entry is counted once, either as regular or as overtime, and is exported once with its work date. Overlap between rules is never computed. | The export category rule (R16) | Overtime hours, export totals |
+| Q5 | Eligibility of Team Leads, Account Managers and part-time creatives; who endorses a Team Lead (HR/Mgmt) | **INTERIM:** only full-time Creative Team members may request overtime. Team Leads and Account Managers cannot raise requests. Freelancers are excluded (confirmed policy). The eligible-role list is a configuration value, not code. | Eligibility setting (R11) | Overtime requests for Team Leads and Account Managers. Endorsement by a Team Lead for a Team Lead is "Management only", because no other endorser exists. |
+| Q7 | Emergency overtime worked without approval (HR/Mgmt) | **INTERIM:** a request raised after the work is recorded with status "held: after the fact". It is visible to Management only, is not auto-approved or auto-rejected, and is excluded from the export until Management decides. | Decision rule (R13) | Approval flow for emergency work |
+| Q8 | Do rejected overtime hours still count to project hours and cost? (Mgmt/Finance) | **INTERIM:** rejected overtime hours remain logged time. They count toward the 75% warning (logged hours count from the moment they are logged) and they are excluded from the overtime export. Setting `count_rejected_overtime_toward_budget` is provided and defaults to on. | Budget usage rule (R9) | Project hour totals, budget warning |
+| Q29 | Rolled-over retainer hours: is the 75% warning based on the month alone or on the total including roll-over? (Mgmt/AM) | **INTERIM:** the warning uses the total available for the month (that month's budget plus rolled-over hours). Setting `retainer_warning_basis` with values `month_only` or `total_with_rollover`; default `total_with_rollover`. | Warning calculation (R9) | Retainer warnings in the pilot |
+| Q9–Q12, Q1 | Rates, TOIL, bonuses, allowances, overhead, pay rates | **Not in the pilot.** No pay-rate, rate-card, overtime-cost, TOIL or allowance table exists. See R20. | Phase 2 | Phase 2 margin, TOIL, financial summaries |
+| Q18 | Completion percentage | **Not in the pilot.** No completion percentage is shown or stored. Hours are compared with the budget only. | Phase 2 | Hours against progress |
+| Q19 (Phase 2 part) | Retainer revenue assignment | **Not in the pilot.** Retainer BHD values are stored per month (see D8). | Phase 2 margin | Margin |
+| Q20, Q21, Q22, Q23 | Freelancer cost, buffer time, unbilled valuation, metric target | **Not in the pilot.** | Phase 2 or metrics | Margin, deadline alerts, metric 1 |
+
+Rule for all interim settings: they are stored as configuration values with the default shown, a change of value never changes historical records, and each change is written to the audit log (R22). No interim setting may be read by the overtime definition, which the intent keeps separate from alert thresholds.
+
+---
+
+## 2. Requirements
+
+Each requirement cites its intent section. Acceptance criteria are Pest test names (Given/When/Then, intent-level). Items marked **Gap** are not answered by the intent and are listed in section 9.
+
+### R1. Accounts, roles and closed access
+
+Intent: Users and roles; Out of scope (client access, multi-agency).
+
+Requirements:
+
+- R1.1 Six roles exist: Management/Founders, Account Manager, Team Lead, Creative, Finance/HR, Freelancer. Each user has exactly one role in the pilot (Gap, D9).
+- R1.2 Self-service registration is off. Accounts are created by Management.
+- R1.3 Login uses the existing Fortify login. Two-factor authentication and passkeys are available as configured. Only one login path may grant access to the application (Gap, D16).
+- R1.4 Clients have no accounts and no routes.
+
+Acceptance criteria:
+
+- `it('does not offer registration to a guest')`: Given a guest, when they request the registration page, then they receive not found.
+- `it('creates a user only through Management')`: Given a Creative, when they try to create a user, then the request is forbidden.
+- `it('gives every role access to its own home page and no other')`: Given each role, when they sign in, then they see only the screens in section 7 for that role.
+- `it('rejects an unauthenticated request to any project or time route')`: Given a guest, when they call any project, task, time, overtime or export route, then they are redirected to login.
+
+### R2. Admin panel access
+
+Intent: Users and roles; Finance/HR needs exports; Management needs reference data.
+
+Requirements:
+
+- R2.1 The Filament panel at `/admin` is available only to Management and Finance/HR. Other roles are refused, and they reach the daily-work screens instead.
+- R2.2 The panel gate is an explicit rule on the user model, not an accident of the default.
+
+Acceptance criteria:
+
+- `it('lets Management and Finance/HR into the admin panel')`.
+- `it('refuses Creatives, Freelancers, Team Leads and Account Managers at the admin panel')`.
+
+### R3. Departments and team membership
+
+Intent: Teams; Users and roles (departments such as Design, Video/Motion, Copywriting/Content, Digital/Social, each with a Team Lead).
+
+Requirements:
+
+- R3.1 A department has one Team Lead.
+- R3.2 Each Creative and each Team Lead belongs to exactly one department (Gap, D6 for multiple departments).
+- R3.3 Management, Account Managers and Finance/HR have no department.
+- R3.4 Freelancers have no department (Gap, D7).
+- R3.5 The Team Lead is not counted in the creative team (intent), so department headcount for the team view excludes the Team Lead.
+
+Acceptance criteria:
+
+- `it('assigns one Team Lead per department')`.
+- `it('lets a Team Lead see only people and work in their own department')`.
+- `it('does not count the Team Lead as a creative in the department roster')`.
+
+### R4. Clients and projects
+
+Intent: Project tracking; Budgets.
+
+Requirements:
+
+- R4.1 A project belongs to one client and one Account Manager.
+- R4.2 A project is either fixed-fee or monthly retainer.
+- R4.3 A project records a deadline and a status (active, complete, archived). Completion is recorded by the Account Manager after client approval.
+- R4.4 The BHD value and the planned hours are entered separately. The platform never converts one into the other (intent: no automatic conversion).
+- R4.5 Only the Account Manager of the project or Management may create or edit project fields.
+
+Acceptance criteria:
+
+- `it('creates a fixed-fee project with a BHD value and planned hours as separate fields')`.
+- `it('never derives planned hours from the BHD value')`.
+- `it('lets only the owning Account Manager or Management edit a project')`.
+- `it('refuses a second Account Manager on the same project')`.
+
+### R5. Budget periods and retainers
+
+Intent: Budgets; Monthly retainers; Q29 (open).
+
+Requirements:
+
+- R5.1 Every project has one or more budget periods. A fixed-fee project has one period covering its life. A retainer has one period per calendar month.
+- R5.2 A period holds the base hour budget and, for a fixed-fee project, the BHD value. For a retainer, a monthly BHD value is recorded only if the Account Manager enters one (Gap, D8).
+- R5.3 For a retainer, the Account Manager chooses what happens to unused hours: expire at month-end (default) or roll over, with an optional cap in hours or an optional expiry date.
+- R5.4 Going over a period's hours requires a scope change (R6).
+- R5.5 A budget period's total hours are the base hours plus the hours of billed scope changes assigned to it. The total is computed, not stored.
+
+Acceptance criteria:
+
+- `it('creates one budget period per calendar month for a retainer')`.
+- `it('defaults a retainer to expiring unused hours at month-end')`.
+- `it('applies a roll-over cap when one is set')`.
+- `it('computes a period total as base hours plus billed scope change hours')`.
+- `it('does not let a logged hour above the budget through without a scope change')`: Given a period at its budget, when a Creative logs more hours to it, then the entry is saved and the period is flagged for a scope change request (the platform warns, it does not block; see D10).
+
+### R6. Scope changes
+
+Intent: Scope changes.
+
+Requirements:
+
+- R6.1 A scope change is logged as a formal request before work on it starts. It holds a description, planned hours, and, if billable, a BHD amount.
+- R6.2 Management decides: bill, absorb, refuse, or defer (move to another project).
+- R6.3 "Bill" adds hours and BHD to a budget period and requires that client approval is recorded first.
+- R6.4 "Absorb" approves the hours as non-billable. Absorbed hours count toward logged hours and the warning but add no BHD.
+- R6.5 "Defer" records the target project.
+- R6.6 Account Managers create scope changes and record client approval on their own projects. Management decides.
+
+Acceptance criteria:
+
+- `it('refuses to bill a scope change without a recorded client approval')`.
+- `it('adds billed hours and BHD to the chosen budget period only after approval')`.
+- `it('records absorbed hours as non-billable')`.
+- `it('blocks a time entry against a scope change that has no decision yet')`: Given a scope change with status "requested", when a Creative logs time to a task linked to it, then the time is refused (intent: work starts after logging; decision before work is the default). **Gap** D11 on whether this is a block or a warning.
+- `it('lets only Management decide a scope change')`.
+
+### R7. Tasks
+
+Intent: Project tracking step 1 and step 3; Teams.
+
+Requirements:
+
+- R7.1 A task belongs to one project. It holds a title, a short status note history, a due date, planned hours, a status (to do, in progress, blocked, done), and an optional link to external files (no file storage).
+- R7.2 A task is assigned to a department or to a person. A department task can be taken by a person later (Gap, D5).
+- R7.3 Account Managers assign tasks on their own projects. Management assigns anywhere. Team Leads rebalance tasks only within their department.
+- R7.4 Freelancers see only their own assigned tasks and their planned hours.
+
+Acceptance criteria:
+
+- `it('lets an Account Manager create a task only on their own project')`.
+- `it('lets a Team Lead move a task only within their department')`.
+- `it('shows a Freelancer only their own assigned tasks')`.
+- `it('stores short status notes, not chat threads')`.
+
+### R8. Daily time logging
+
+Intent: Time logging and approval; Project tracking step 3.
+
+Requirements:
+
+- R8.1 Each time entry is for one task, one work date, and one number of hours.
+- R8.2 Entries are logged daily. Entries may be logged for the day or earlier days within the current approval week (Gap, D4 for back-dating limits).
+- R8.3 A logged entry counts toward the 75% warning immediately, before approval.
+- R8.4 Creatives log to tasks assigned to them or to their department (Gap, D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them.
+- R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
+
+Acceptance criteria:
+
+- `it('saves a time entry against a task with a work date and hours')`.
+- `it('counts a logged entry toward the budget warning before it is approved')`.
+- `it('refuses a Freelancer time entry on a task that is not theirs')`.
+- `it('refuses a negative or zero hour value')`.
+
+### R9. The 75% hour-budget warning
+
+Intent: Decision support; Budgets; Monthly retainers; Metric 2.
+
+Requirements:
+
+- R9.1 A warning is raised when a budget period's logged hours reach 75% of its total hours (R5.5).
+- R9.2 A warning is raised once per period. It is cleared if usage falls back below 75% (for example after a reversed entry). A later crossing raises a new warning. **INTERIM** on the re-raise rule (D13).
+- R9.3 Recipients: Management (all projects), Account Managers (all projects), Team Leads (projects their department works on). Creatives, Freelancers and Finance/HR do not receive it.
+- R9.4 Team Leads see overall budget consumption as a rounded percentage, with the 75% warning on their department's projects. Creatives see the plain rounded percentage, including values above 75%, without the warning alert or badge. For these two roles the UI never renders the project-wide total used hours or total project hour budget fields, and Team Leads do not see other departments' hours.
+- R9.5 Delivery in the pilot is in-app on the dashboard. No email or push (D14).
+- R9.6 Retainer warnings follow Q29 interim setting (section 1).
+
+Acceptance criteria:
+
+- `it('raises the warning when logged hours reach 75 percent of the period total')`.
+- `it('raises the warning only once per period while usage stays above 75 percent')`.
+- `it('counts pending hours toward the warning')`.
+- `it('does not show the warning to a Creative')`.
+- `it('does not show a Team Lead the hours of another department behind the percentage')`.
+- `it('never gives a Team Lead the total used hours or total hour budget of a project')`: Given a 160-hour project budget with 37 Design hours and 51 Video hours logged (88 total used, 55%), when the Design Team Lead views the project, then their component data contains 37 (department subtotal) and 55%, and does not contain 88 (total used), 160 (total budget) or the 75% warning badge.
+- `it('shows the 75% warning badge to a Team Lead at or above threshold without revealing totals')`: Given a 160-hour project budget with 45 Design hours and 83 Video hours logged (128 total used, 80%), when the Design Team Lead views the project, then their component data contains 45 (department subtotal), 80% and the 75% warning badge, and does not contain 128 (total used) or 160 (total budget).
+- `it('never gives a Creative the total used hours or total hour budget of a project')`: both figures are absent from the page and the component data.
+- `it('shows a Creative a percentage above 75 without the warning badge')`.
+- `it('uses the interim retainer basis set in configuration')`.
+
+### R10. Hour approval
+
+Intent: Time logging and approval of regular hours (Q28 closed).
+
+Requirements:
+
+- R10.1 Approval is per entry, and the weekly review is a view that groups entries by week (see D1). An entry is approved by exactly one approver.
+- R10.2 Creatives' entries are approved by their department's Team Lead.
+- R10.3 Freelancers' entries are approved by the Account Manager of the project the task belongs to.
+- R10.4 Team Leads' and Account Managers' entries are approved by Management.
+- R10.5 Approvers cannot approve their own entries.
+- R10.6 An approved entry is locked for the logger. A correction is made by the approver returning it with a reason, after which the logger re-enters it (**INTERIM**, D2).
+- R10.7 Finance/HR cannot edit any entry (intent).
+- R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
+
+Acceptance criteria:
+
+- `it('routes a Creative entry to their department Team Lead')`.
+- `it('routes a Freelancer entry to the Account Manager of the task project')`.
+- `it('routes a Team Lead entry to Management')`.
+- `it('refuses an approval of an entry by its own logger')`.
+- `it('refuses an edit to an approved entry by Finance/HR')`.
+- `it('returns an approved entry to the logger with a reason')`.
+- `it('shows Finance/HR no entry that is not approved')`.
+
+### R11. Overtime requests
+
+Intent: Overtime; Confirmed overtime policy (items 1–4).
+
+Requirements:
+
+- R11.1 A request captures the person, the project, the work date, the requested hours, a reason category (client delay, internal rework, other) and a free-text reason.
+- R11.2 A request is raised before the work. A request raised after the work is marked "after the fact" (interim Q7).
+- R11.3 Eligible roles are full-time Creatives only (confirmed). Freelancers cannot raise requests (confirmed). Team Leads and Account Managers are off by default (Q5 interim, configurable).
+- R11.4 The platform does not compute overtime from logged hours in the pilot. The confirmed definition (8h/day, 40h/week, Friday/Saturday, public holidays) is recorded in the intent and is not implemented as a rule here (see section 1, Q2 and Q4).
+
+Acceptance criteria:
+
+- `it('lets a full-time Creative raise an overtime request with project, date, hours and reason')`.
+- `it('refuses an overtime request from a Freelancer')`.
+- `it('refuses an overtime request from a Team Lead while the eligibility setting is off')`.
+- `it('marks a request raised after the work date as after the fact')`.
+- `it('does not derive overtime hours from logged time')`.
+
+### R12. Team Lead endorsement
+
+Intent: Overtime approval route; Q6 and Q27 (closed).
+
+Requirements:
+
+- R12.1 Each request goes to the requester's Team Lead first.
+- R12.2 The Team Lead may endorse, or decline with a reason. A declined request still goes to Management, marked "not endorsed" with the reason.
+- R12.3 If the Team Lead has not responded when Management decides, the endorsement is recorded as "skipped". The platform does not define "away" and has no absence waiting period (Gap, D15).
+- R12.4 An endorsement after Management has decided is refused.
+
+Acceptance criteria:
+
+- `it('sends a request to the requester Team Lead first')`.
+- `it('requires a reason when a Team Lead declines')`.
+- `it('passes a declined request to Management marked not endorsed with the reason')`.
+- `it('records the endorsement as skipped when Management decides before the Team Lead responds')`.
+- `it('refuses an endorsement by a Team Lead of another department')`.
+- `it('refuses an endorsement after Management has decided')`.
+
+### R13. Management decision on overtime
+
+Intent: Overtime; Confirmed overtime policy item 2 (approval before work); Decision support row "Decide on overtime requests".
+
+Requirements:
+
+- R13.1 Management alone decides approve or reject, at any time and without waiting. Management may approve fewer hours than requested; the approved hours are recorded.
+- R13.2 A request raised before the work is decided before the work (confirmed policy). A request raised after the work is "held" until Management decides (interim Q7).
+- R13.3 The decision records the decider, the time and a note.
+- R13.4 A rejected request keeps its logged time (interim Q8).
+
+Acceptance criteria:
+
+- `it('lets only Management approve or reject an overtime request')`.
+- `it('records approved hours that can be less than the requested hours')`.
+- `it('keeps a held after-the-fact request out of the export until Management decides')`.
+- `it('keeps time logged against a rejected request in logged hours')`.
+
+### R14. Overtime visibility
+
+Intent: Overtime; Users and roles.
+
+Requirements:
+
+- R14.1 Creatives see their own requests and their status only.
+- R14.2 Team Leads see requests from their department (for endorsement and for the department view).
+- R14.3 Management sees all requests with requester, project, reason, endorsement state (endorsed, declined, skipped) and decision, and sees overtime hours by person and project.
+- R14.4 Finance/HR sees approved overtime only: requester, project, work date, approved hours. Reasons and endorsement text are not shown (D17).
+- R14.5 Account Managers: visibility of overtime on their projects is a Gap (D18). Interim: none.
+
+Acceptance criteria:
+
+- `it('shows a Creative only their own overtime requests')`.
+- `it('shows a Team Lead only requests from their department')`.
+- `it('shows Finance/HR approved overtime hours and no pending request')`.
+- `it('shows Management overtime hours by person and by project')`.
+
+### R15. Linking overtime to time
+
+Intent: Overtime; Monthly export (approved overtime hours).
+
+Requirements:
+
+- R15.1 An overtime request can have time entries linked to it, each entry with a work date and hours.
+- R15.2 The linked entry's project must match the request's project (application rule).
+- R15.3 An entry is linked to at most one request, and the request's approved hours cap the linked hours (**INTERIM**, D19).
+
+Acceptance criteria:
+
+- `it('links time entries to an approved overtime request on the same project')`.
+- `it('refuses a link to a request on a different project')`.
+- `it('counts an entry linked to a request once in the export')`.
+
+### R16. Monthly export for Finance
+
+Intent: Monthly export for Finance (Q26 closed).
+
+Requirements:
+
+- R16.1 The export is generated on demand for a calendar month, by Management or Finance/HR.
+- R16.2 Included: approved regular hours, approved overtime hours and approved freelancer hours, by person and project; BHD project values and billable scope change amounts.
+- R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, rejected overtime, held requests, and any BHD figure for a project not included in the period.
+- R16.4 Each entry appears once, in one category, with its work date (interim Q4).
+- R16.5 Each export is recorded with the requester, the month, the time and the row count.
+- R16.6 Format: CSV in the pilot (G3).
+
+Acceptance criteria:
+
+- `it('exports only approved hours for the chosen month')`.
+- `it('exports each entry once with its work date')`.
+- `it('excludes pending, rejected and held rows')`.
+- `it('excludes any pay-rate, cost or margin column')`.
+- `it('records each export with requester, month and row count')`.
+- `it('refuses an export to Creatives, Team Leads, Account Managers and Freelancers')`.
+
+### R17. Visibility of hours and BHD figures
+
+Intent: Users and roles, "Must not see" column. This requirement is the isolation rule (section 6).
+
+Requirements:
+
+- R17.1 BHD values and BHD scope amounts: Management and Finance/HR see all; an Account Manager sees their own projects only; nobody else sees them.
+- R17.2 Hour budgets: Management and Account Managers see all projects. Team Leads, on projects their department works on, and Creatives, on projects they work on, see a rounded consumption percentage only: no project total hours, no project hour budget and no BHD figure. Freelancers see none; Finance/HR sees approved totals only.
+- R17.3 Logged hours by person: the logger; their Team Lead or Account Manager (see section 4 matrix); Management. Creatives never see colleagues' individual hours.
+- R17.4 What Team Leads and Creatives see of a project's hours: the rounded percentage. Team Leads also see their own department's tasks and department hour subtotal, and the 75% warning badge. Creatives see estimated hours on their own assigned tasks only, and their own logged hours. Neither sees project total used hours, the total hour budget or BHD figures.
+- R17.5 Freelancers see no project totals and no colleague names.
+
+Acceptance criteria (negative tests, each named for the leak it blocks):
+
+- `it('hides a BHD value from a Creative on a project they work on')`.
+- `it('hides a BHD value from an Account Manager on another Account Manager project')`.
+- `it('hides a BHD value from a Team Lead')`.
+- `it('hides colleague hours from a Creative')`.
+- `it('hides colleague task estimated hours from a Creative')`: Given two Creatives with tasks on one project, when one views it, then the other's task name and status are shown and its estimated hours are absent from the page and the component data.
+- `it('hides the 75 percent warning from a Creative')`.
+- `it('hides the 75 percent warning from Finance/HR')`.
+- `it('hides project totals from a Freelancer')`.
+- `it('hides another department hours from a Team Lead')`.
+- `it('does not place a forbidden figure in a Livewire component property or a rendered attribute')`: the figure is never loaded into component state for a role that may not see it (Livewire public properties are sent to the browser).
+
+### R18. Corrections and audit trail
+
+Intent: Time logging (Finance/HR cannot edit; corrections go to the person and their manager or Team Lead).
+
+Requirements:
+
+- R18.1 Corrections to approved entries follow R10.6.
+- R18.2 Every approval, return, overtime decision, scope change decision, budget-period change and export is written to an audit record.
+
+Acceptance criteria:
+
+- `it('writes an audit record when an entry is approved and when it is returned')`.
+- `it('writes an audit record for each overtime and scope change decision')`.
+- `it('does not let any role delete an audit record')`.
+
+### R19. Dashboards and workload view
+
+Intent: Teams (combined workload view); Decision support.
+
+Requirements:
+
+- R19.1 Management sees each person's combined planned hours across all active projects.
+- R19.2 Team Leads see the same, for people in their department.
+- R19.3 The workload view shows planned hours from tasks, deadlines and logged hours. It does not warn about overload in the pilot (Phase 2).
+- R19.4 Each role has one home screen listing what it can act on (section 7).
+
+Acceptance criteria:
+
+- `it('sums each person planned hours across active projects in the workload view')`.
+- `it('limits a Team Lead workload view to their department')`.
+- `it('does not show the workload view to Creatives or Freelancers')` (Gap D20 for Account Managers).
+
+### R20. Scope exclusions enforced in the schema
+
+Intent: Out of the pilot; Phase 2 items.
+
+Requirements:
+
+- R20.1 No table or column holds pay rates, overtime cost, margin, TOIL, bonus, commission, allowance or leave pay.
+- R20.2 No screen or export shows margin or cost.
+- R20.3 No client role, client table or client login exists.
+
+Acceptance criteria:
+
+- `it('has no pay rate, cost, margin or TOIL column in any pilot table')`.
+- `it('has no route for a client')`.
+
+### R21. Mobile-responsive web
+
+Intent: Native mobile apps are not planned; a mobile-responsive web interface is enough.
+
+Acceptance criteria:
+
+- `it('renders the daily time log on a narrow viewport without horizontal scrolling')`: measured by manual device check, since the Pest browser plugin is absent (G2). Mark as a manual check, not an automated test.
+
+### R22. Configurable interim settings
+
+Intent: Q2, Q4, Q5, Q7, Q8, Q29 (interim); intent: workload alert settings kept separate from overtime policy.
+
+Requirements:
+
+- R22.1 Interim settings are stored with defaults in section 1 and can be changed by Management.
+- R22.2 A change is audited (R18.2).
+- R22.3 No interim setting changes how overtime is defined. Workload alert thresholds (Phase 2) live in separate settings.
+
+Acceptance criteria:
+
+- `it('audits a change to an interim setting')`.
+- `it('does not change overtime classification when a workload threshold changes')`.
+
+---
+
+## 3. Entity-relationship model (3NF)
+
+Notes on normal form:
+
+- Hours are stored once, on the time entry. The project of an entry is reached through its task. Project is not stored on the entry (3NF: no transitive dependency).
+- The department of a person is stored once, on the user. The Team Lead of a department is stored once, on the department.
+- Used hours, percentages, budget totals and warning state are derived from the base facts, except the warning itself, which is a dated event (`budget_alerts`) so that metric 2 (time to notice) can be measured.
+- Approval facts live on the time entry and the overtime request, since each approval is a fact about that single row.
+- Retainer and fixed-fee budgets share one table (`budget_periods`), so the shape of a budget is not duplicated.
+- The month of a retainer entry is derived from the entry's work date. The entry does not store a month.
+
+```mermaid
+erDiagram
+    DEPARTMENTS ||--o{ USERS : "has members"
+    USERS |o--o| DEPARTMENTS : "leads (team_lead_user_id)"
+    CLIENTS ||--o{ PROJECTS : "owns"
+    USERS ||--o{ PROJECTS : "manages as Account Manager"
+    PROJECTS ||--o{ BUDGET_PERIODS : "has"
+    PROJECTS ||--o{ TASKS : "contains"
+    PROJECTS ||--o{ SCOPE_CHANGES : "receives"
+    SCOPE_CHANGES |o--o| BUDGET_PERIODS : "billed into"
+    SCOPE_CHANGES |o--o| PROJECTS : "deferred to"
+    SCOPE_CHANGES |o--o| TASKS : "tasks created for"
+    USERS ||--o{ SCOPE_CHANGES : "requests"
+    USERS ||--o{ SCOPE_CHANGES : "decides (decided_by)"
+    DEPARTMENTS |o--o{ TASKS : "assigned to department"
+    USERS |o--o{ TASKS : "assigned to person"
+    USERS ||--o{ TASKS : "creates"
+    TASKS ||--o{ TASK_NOTES : "has status notes"
+    USERS ||--o{ TASK_NOTES : "writes"
+    TASKS ||--o{ TIME_ENTRIES : "receives"
+    USERS ||--o{ TIME_ENTRIES : "logs"
+    USERS |o--o{ TIME_ENTRIES : "approves (approved_by)"
+    OVERTIME_REQUESTS |o--o{ TIME_ENTRIES : "covers"
+    USERS ||--o{ OVERTIME_REQUESTS : "raises"
+    PROJECTS ||--o{ OVERTIME_REQUESTS : "concerns"
+    USERS |o--o{ OVERTIME_REQUESTS : "endorses (endorsed_by)"
+    USERS |o--o{ OVERTIME_REQUESTS : "decides (decided_by)"
+    BUDGET_PERIODS ||--o{ BUDGET_ALERTS : "raises"
+    USERS ||--o{ MONTHLY_EXPORTS : "requests"
+    USERS ||--o{ AUDIT_EVENTS : "acts"
+
+    USERS {
+        bigint id PK
+        string name
+        string email UK
+        string password
+        string role "management, account_manager, team_lead, creative, finance_hr, freelancer"
+        bigint department_id FK "nullable"
+        timestamp two_factor_confirmed_at "nullable, existing Fortify column"
+        timestamp created_at
+        timestamp updated_at
+    }
+    DEPARTMENTS {
+        bigint id PK
+        string name UK
+        bigint team_lead_user_id FK "nullable"
+    }
+    CLIENTS {
+        bigint id PK
+        string name
+    }
+    PROJECTS {
+        bigint id PK
+        bigint client_id FK
+        bigint account_manager_user_id FK
+        string name
+        string budget_model "fixed_fee or retainer"
+        date deadline
+        string status "active, complete, archived"
+        timestamp completed_at "nullable"
+    }
+    BUDGET_PERIODS {
+        bigint id PK
+        bigint project_id FK
+        date period_start
+        date period_end
+        decimal base_hours "5,2"
+        decimal value_bhd "3 dp, nullable"
+        string unused_hours_policy "expire or roll_over, retainers only"
+        decimal rollover_cap_hours "nullable"
+        date rollover_expires_on "nullable"
+    }
+    SCOPE_CHANGES {
+        bigint id PK
+        bigint project_id FK
+        bigint requested_by_user_id FK
+        string description
+        decimal planned_hours "5,2"
+        decimal amount_bhd "3 dp, nullable"
+        string status "requested, billed, absorbed, refused, deferred"
+        bigint budget_period_id FK "nullable, set when billed"
+        bigint deferred_to_project_id FK "nullable"
+        timestamp client_approved_at "nullable"
+        bigint decided_by_user_id FK "nullable"
+        timestamp decided_at "nullable"
+        string decision_note "nullable"
+    }
+    TASKS {
+        bigint id PK
+        bigint project_id FK
+        bigint scope_change_id FK "nullable"
+        bigint department_id FK "nullable"
+        bigint assignee_user_id FK "nullable"
+        bigint created_by_user_id FK
+        string title
+        string external_link "nullable"
+        decimal planned_hours "5,2"
+        date due_date
+        string status "todo, in_progress, blocked, done"
+    }
+    TASK_NOTES {
+        bigint id PK
+        bigint task_id FK
+        bigint author_user_id FK
+        string body
+        timestamp created_at
+    }
+    TIME_ENTRIES {
+        bigint id PK
+        bigint task_id FK
+        bigint user_id FK
+        bigint overtime_request_id FK "nullable"
+        date work_date
+        decimal hours "4,2"
+        string note "nullable"
+        string status "logged, approved, returned"
+        bigint approved_by_user_id FK "nullable"
+        timestamp approved_at "nullable"
+        string return_reason "nullable"
+        timestamp logged_at
+    }
+    OVERTIME_REQUESTS {
+        bigint id PK
+        bigint user_id FK
+        bigint project_id FK
+        date work_date
+        decimal requested_hours "5,2"
+        string reason_category "client_delay, internal_rework, other"
+        string reason_text
+        boolean after_the_fact
+        string status "pending, approved, rejected, held"
+        decimal approved_hours "5,2, nullable"
+        string endorsement "pending, endorsed, declined, skipped"
+        bigint endorsed_by_user_id FK "nullable"
+        string endorsement_reason "nullable"
+        timestamp endorsed_at "nullable"
+        bigint decided_by_user_id FK "nullable"
+        timestamp decided_at "nullable"
+        string decision_note "nullable"
+        timestamp requested_at
+    }
+    BUDGET_ALERTS {
+        bigint id PK
+        bigint budget_period_id FK
+        string level "warning_75"
+        timestamp raised_at
+        timestamp cleared_at "nullable"
+    }
+    MONTHLY_EXPORTS {
+        bigint id PK
+        bigint requested_by_user_id FK
+        date month
+        timestamp generated_at
+        integer row_count
+    }
+    AUDIT_EVENTS {
+        bigint id PK
+        bigint actor_user_id FK "nullable for system"
+        string event_type
+        string subject_type
+        bigint subject_id
+        json details "no pay or margin fields"
+        timestamp created_at
+    }
+    INTERIM_SETTINGS {
+        string key PK
+        string value
+        bigint changed_by_user_id FK
+        timestamp changed_at
+    }
+```
+
+Constraints the diagram does not show (enforced in the application and tested):
+
+- `time_entries.hours` > 0 and within the hour granularity (D3).
+- A time entry linked to an overtime request must have a task on the request's project (R15.2).
+- `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
+- `budget_alerts`: at most one open (`cleared_at` null) warning per budget period.
+- `overtime_requests.approved_hours` is set only when status is approved.
+- `scope_changes.budget_period_id` is set only when status is billed.
+- `INTERIM_SETTINGS` holds only the keys listed in section 1 and R22; there is no key for a rate, multiplier or pay value.
+- `INTERIM_SETTINGS` is a key-value table so that interim answers do not need schema changes. It is not a place to store pay rules.
+
+---
+
+## 4. Roles and permissions (Laravel Policies)
+
+Authorization uses Laravel Policies and Gates only. Policies to build: `ProjectPolicy`, `BudgetPeriodPolicy`, `ScopeChangePolicy`, `TaskPolicy`, `TimeEntryPolicy` (including the approve ability), `OvertimeRequestPolicy` (including endorse and decide), `BudgetAlertPolicy`, `MonthlyExportPolicy` (Gate), `UserPolicy`, `DepartmentPolicy`, `AuditEventPolicy` (view only), and `InterimSettingPolicy`.
+
+Legend: **A** = all records; **O** = own records (the actor's project, the actor's department, the actor's own rows, as stated); **—** = no access; **Agg** = aggregate only, no row detail.
+
+### 4.1 Matrix
+
+| Capability | Management | Account Manager | Team Lead | Creative | Finance/HR | Freelancer |
+| --- | --- | --- | --- | --- | --- | --- |
+| Create and edit projects | A | O (own) | — | — | — | — |
+| See project list | A | A | Dept projects | Projects they work on | A (no hours beyond approved) | Projects with own tasks (name only) |
+| See BHD project value | A | O (own) | — | — | A | — |
+| Set budget periods (hours, retainer policy) | A | O (own) | — | — | — | — |
+| See hour budgets | A | A | Percentage only | Percentage only (no 75% badge) | Approved totals only | — |
+| Create scope change | A | O (own) | — | — | — | — |
+| Record client approval | A | O (own) | — | — | — | — |
+| Decide scope change | A | — | — | — | — | — |
+| See scope change BHD | A | O (own) | — | — | A | — |
+| Create and assign tasks | A | O (own project) | Rebalance within dept | — | — | — |
+| See tasks | A | A | Dept tasks | Tasks on projects they work on | — | Own tasks |
+| Update task status | A | O | Dept tasks | Assigned tasks | — | — (Gap D21) |
+| Log time | Gap D22 | Yes (own) | Yes (own) | Yes (own) | — | Yes (own tasks) |
+| See individual logged hours | A | Own projects (Gap D23) | Dept people | Own only | Approved only | Own only |
+| Approve regular hours | Team Lead/AM entries | Freelancer entries on own projects | Creative entries in dept | — | — | — |
+| See 75% warning | A | A | Dept projects (percentage only) | — | — | — |
+| Raise overtime request | — | Off by default (Q5) | Off by default (Q5) | Full-time only | — | — |
+| Endorse overtime | — | — | Own dept requests | — | — | — |
+| Decide overtime | A | — | — | — | — | — |
+| See overtime requests | A | Gap D18 | Dept | Own | Approved only | — |
+| See workload view | A | Gap D20 | Dept | — | — | — |
+| Export monthly file | A | — | — | — | A | — |
+| Manage users, departments, interim settings | A | — | — | — | — | — |
+| Admin panel (`/admin`) | Yes | — | — | — | Yes | — |
+| See audit events | A | — | — | — | — | — |
+
+Notes on the matrix:
+
+- Management is the only role with **A** on overtime decisions and scope change decisions.
+- "Approved only" for Finance/HR means no row in any Finance screen or export can be pending, returned, rejected or held (R10.8, R14.4, R16.3).
+- Management logging time (D22) is open; the matrix allows it only if the user also holds a logging role, which the one-role rule (D9) forbids. The Management row is therefore "Gap".
+- A Team Lead who is also a Creative is not in scope (one role per user, D9).
+
+### 4.2 Policy rules in plain statements
+
+- `ProjectPolicy::view`: Management, Finance/HR: any project. Account Manager: any project (they may see hours and budgets of other Account Managers' projects; BHD is governed separately). Team Lead: a project where at least one task belongs to their department. Creative: a project where at least one task is assigned to them or their department. Freelancer: a project where they hold at least one task, shown with name only.
+- `ProjectPolicy::viewBhd`: Management, Finance/HR, or the project's Account Manager. No other role.
+- `TimeEntryPolicy::approve`: the entry's user is in the approver's scope (Creative in the Team Lead's department; Freelancer on the Account Manager's project; Team Lead or Account Manager on Management) and the approver is not the entry's logger.
+- `OvertimeRequestPolicy::endorse`: the actor is the Team Lead of the requester's department, and no decision exists.
+- `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending or held.
+- `ScopeChangePolicy::decide`: actor is Management.
+- `MonthlyExportPolicy`: actor is Management or Finance/HR.
+- `UserPolicy`: Management only.
+
+---
+
+## 5. Single-agency data isolation
+
+The intent is for one agency and no use by another agency (Not planned: multiple agencies). The design therefore has **no `agency_id` column and no tenancy package**. The isolation that is needed is between roles, departments and projects inside the one agency. It is enforced in five layers. A failure in one layer must not expose data, so each layer is tested on its own.
+
+1. **Closed access.** Registration is turned off (C2). Accounts come from Management only (R1). Guests reach only the login page.
+2. **Query scoping.** Each model that holds hours or money exposes a scope named for the viewer (for example "visible to this user"). Controllers and Livewire components never query the base model for a list; they use the scope. The scope is the single place that decides which rows a role sees (R17). Tests cover each role against each scope.
+3. **Policies.** Every write and every single-record read goes through a policy (section 4). A query scope alone is not sufficient for single-record routes.
+4. **Component state.** Livewire public properties and rendered attributes are sent to the browser. A figure a role may not see is never loaded into a component property, a view model, a JSON payload or an HTML attribute for that role. Restricted figures are omitted at the data-building step, not hidden in the view (R17.1–R17.5).
+5. **Exports and downloads.** The export file is generated per request, for the requester's role, and is not stored in a public folder. The download route requires the export policy. Each export records who generated it (R16.5).
+
+Isolation boundaries by role:
+
+- Finance/HR is isolated from every pending, returned, rejected or held row, and from every task and draft discussion (intent, Finance row "must not see").
+- Team Leads are isolated to their department's people and tasks, and see project-level consumption only as a rounded percentage.
+- Creatives are isolated from colleagues' individual hours and overtime, the 75% warning, and every BHD figure.
+- Freelancers are isolated to their own tasks and their own entries, with no project totals.
+- Account Managers are isolated from other Account Managers' BHD figures.
+- Management has no isolation.
+
+Known residual risks (to be reviewed in the security pass):
+
+- Hiding project total hours and colleagues' task estimates from Team Leads and Creatives prevents calculating an individual's hours from a single screen. **Accepted residual risk (D24):** over time, a viewer can deduce the total hour budget from how the percentage shifts before and after logging their own hours, if nobody else logs in between, and later shifts then reveal external hours, which may belong to one person. The acceptance assumes several contributors normally log concurrently.
+- A Freelancer on a small project can infer project hours from a fixed budget shown in the task. Freelancers see no budget (R17.5), so there is no direct leak.
+
+---
+
+## 6. Filament panel and existing auth
+
+- The existing admin panel at `/admin` is kept for Management and Finance/HR only (R2). It holds reference data (users, departments, clients, projects, interim settings, monthly export, audit view). Daily work is in Livewire, not Filament.
+- `User` must implement the Filament panel-access rule so that only Management and Finance/HR pass. Without it, every authenticated user can open `/admin` (C3).
+- The panel's own `->login()` and the Fortify login both exist. The design requires one login path with two-factor challenge in front of both (Gap D16). The panel's login must not bypass Fortify's two-factor step.
+
+---
+
+## 7. API and Livewire endpoints
+
+### 7.1 No REST API in the pilot
+
+The intent names no API consumer, no mobile app and no integration. The pilot therefore has **no JSON API**: no API routes, no tokens, no versioned API resources. The "API" requirement in the brief is met by server-rendered Livewire routes and actions, plus one file download. If an integration is later requested, it will be a separate design with its own versioning and token approach. (Gap D25: confirm there is no integration with the existing payroll or invoicing tools.)
+
+### 7.2 Routes (web, auth and verified)
+
+All routes use the existing `auth` and `verified` middleware. Each route is also guarded by a policy in the component (R17, section 4).
+
+| Route (path) | Kind | Who | Purpose |
+| --- | --- | --- | --- |
+| `/dashboard` | Livewire page, existing route | All roles | Role home: warnings, what needs action, own tasks or workload |
+| `/projects` | Livewire page | Management, AM, Team Lead, Creative, Freelancer (their scope), Finance/HR (list) | Project list within scope |
+| `/projects/create` | Livewire page | Management, AM | Create project |
+| `/projects/{project}` | Livewire page | Per ProjectPolicy | Project detail: budget periods, tasks, hours (per scope), BHD (if allowed) |
+| `/projects/{project}/budget-periods` | Livewire component on project page | Management, owning AM | Set period hours, BHD value, retainer policy |
+| `/projects/{project}/scope-changes` | Livewire component | Management, owning AM; Management decides | Log, record client approval, decide |
+| `/projects/{project}/tasks` | Livewire component | Per TaskPolicy | Create, assign, rebalance, update status |
+| `/my-tasks` | Livewire page | Creative, Freelancer | Own assigned tasks and planned hours |
+| `/time/log` | Livewire page | Creative, Freelancer, Team Lead, AM | Daily log (task, date, hours, note) |
+| `/time/approvals` | Livewire page | Team Lead (dept), AM (freelancers), Management (TL and AM) | Weekly review view; approve or return per entry |
+| `/overtime` | Livewire page | Creative (own), Team Lead (endorse), Management (decide) | Own requests; endorsement queue; decision queue |
+| `/overtime/{request}` | Livewire page | Per OvertimeRequestPolicy | Request detail with endorsement and decision |
+| `/workload` | Livewire page | Management (all), Team Lead (dept) | Combined planned hours per person |
+| `/exports/monthly` | Livewire page with month input | Management, Finance/HR | Choose month, see row count, generate |
+| `/exports/monthly/{month}.csv` | HTTP file download | Management, Finance/HR | Download generated CSV (policy-checked, not stored publicly) |
+| `/admin` | Filament panel, existing | Management, Finance/HR (R2) | Reference data, users, departments, clients, interim settings, audit view |
+
+### 7.3 Livewire actions (server-side, validated and authorized)
+
+Each action authorizes via policy before mutating state and validates input. No action returns a restricted figure to a role that may not see it.
+
+- `LogTimeEntry`: save a time entry (task, work date, hours, note). Authorized by TimeEntryPolicy::create. Returns the new hours and whether a warning was raised.
+- `ApproveTimeEntry`, `ReturnTimeEntry`: per entry, by the approver (R10). Return requires a reason.
+- `RaiseOvertimeRequest`: creates a request (R11). Sets after-the-fact automatically from the work date.
+- `EndorseOvertimeRequest`: endorse or decline with reason (R12).
+- `DecideOvertimeRequest`: approve (with approved hours) or reject, by Management (R13).
+- `CreateScopeChange`, `RecordClientApproval`, `DecideScopeChange`: R6.
+- `CreateTask`, `AssignTask`, `UpdateTaskStatus`, `AddTaskNote`: R7.
+- `SetBudgetPeriod`, `SetRetainerPolicy`: R5.
+- `GenerateMonthlyExport`: creates the export and an audit record, returns a download link (R16).
+- `SetInterimSetting`: Management only, audited (R22).
+
+---
+
+## 8. Screens
+
+Built with Livewire 4 components and Flux 2.22 components. Filament is used only in the admin panel. Flux components named below are present in the installed stub set (checked for `table`, `card`, `badge`, `modal`, `select`, `input`, `textarea`, `toggle`, `radio`, `progress`, `callout`, `toast`, `navlist`, `sidebar`, `field`, `tooltip`, `button`, `heading`). There is no date picker or tabs in the free set (G1); date fields use `input type="date"` and sections use cards.
+
+Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses to a menu.
+
+| # | Screen | Roles | Shows | Key Flux components | Notes |
+| --- | --- | --- | --- | --- | --- |
+| S1 | Login | Guest | Fortify login, 2FA challenge | `card`, `input`, `button`, `callout` | Single login path (D16) |
+| S2 | Management dashboard | Management | Warnings at 75%, overtime awaiting decision, entries awaiting approval, workload summary | `card`, `progress`, `badge`, `table` | No restrictions |
+| S3 | Account Manager dashboard | AM | Warnings on all projects, own projects' BHD, scope changes awaiting client approval, retainer months | `card`, `progress`, `badge`, `table` | BHD only on own projects |
+| S4 | Team Lead dashboard | TL | Department tasks, entries awaiting approval, overtime awaiting endorsement, rounded percentage and 75% warning badge on dept projects, own department hour subtotal, workload | `card`, `badge`, `table`, `progress` | No project total used hours or total hour budget, no BHD |
+| S5 | Creative home | Creative | Own tasks with own estimated hours, log today, own logged hours, rounded project percentage (including above 75%), own overtime status | `card`, `table`, `badge`, `progress` | No project total used hours or total hour budget, no warning badge, no BHD, no colleague hours |
+| S6 | Freelancer home | Freelancer | Own tasks with planned hours, log hours | `table`, `input`, `button` | No project totals |
+| S7 | Finance/HR home | Finance/HR | Month selector, export button, row count | `card`, `input type=date`, `button`, `callout` | Approved-only figures |
+| S8 | Project list | Per scope | Name, client, deadline, status; BHD column only where allowed | `table`, `badge` | BHD column is omitted for roles not permitted (R17.1) |
+| S9 | Project detail | Per scope | Budget periods, base hours, logged hours (per scope), tasks, scope changes. Team Leads and Creatives get the rounded percentage in place of budget and total hours | `card`, `table`, `progress`, `badge`, `modal` | Restricted cells omitted (R17.4) |
+| S10 | Create / edit project | Management, AM | Fields: client, name, budget model, deadline; BHD value and planned hours entered separately | `field`, `input`, `select`, `textarea`, `button` | — |
+| S11 | Budget periods editor | Management, owning AM | Periods, base hours, BHD (fixed-fee and entered retainer months), unused policy, cap, expiry | `table`, `input`, `select`, `toggle`, `modal` | Interim policy defaults (R5.3) |
+| S12 | Scope change list and form | AM (own), Management | Request, hours, BHD, client approval, decision | `table`, `modal`, `textarea`, `badge`, `callout` | Decision controls for Management only |
+| S13 | Task board | AM, TL (dept), Management | Tasks, status, assignee or department, due date | `table`, `select`, `badge` | TL sees dept tasks only |
+| S14 | My tasks | Creative, Freelancer | Own tasks, status, planned hours, notes | `table`, `badge`, `textarea` | Freelancer may not change status (D21) |
+| S15 | Daily time log | Creative, Freelancer, TL, AM | Task picker, date, hours, note, today's total, last 7 days | `select`, `input`, `textarea`, `button`, `toast` | Hour step per D3 |
+| S16 | Weekly approval view | TL, AM (freelancers), Management | Week selector, entries grouped by person and day, approve or return | `table`, `button`, `modal`, `badge` | Approve is per entry, not per week (D1) |
+| S17 | Overtime: my requests | Creative | Request form (project, date, hours, category, reason), status | `input`, `select`, `textarea`, `table`, `badge` | Full-time Creatives only |
+| S18 | Overtime: endorsement queue | TL | Department requests: endorse or decline with reason | `table`, `modal`, `textarea`, `badge` | Declined shown as "not endorsed" downstream |
+| S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | Shows held requests first |
+| S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
+| S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
+| S22 | Monthly export | Management, Finance/HR | Month picker, row count, generate, download CSV, export history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows |
+| S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
+| S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
+
+---
+
+## 9. Open questions, assumptions and gaps
+
+The intent's question numbers are kept. New design questions use the prefix **D**. Items marked **Blocks build** must be answered before the affected part of the pilot is built. Every other item has an interim behaviour (section 1 or the requirement cited).
+
+### 9.1 Open questions from the intent (still open)
+
+| Q | Question | Owner | Interim in this design | Blocks |
+| --- | --- | --- | --- | --- |
+| Q1 | Overtime rates | HR/Mgmt | None; not in pilot | Phase 2 |
+| Q2 | Ramadan hours and overtime | HR/Mgmt | No automatic classification; requests only (section 1) | Overtime classification |
+| Q4 | Double counting | HR/Mgmt | Each entry counted once with its work date (section 1, R16.4) | Export totals |
+| Q5 | Eligibility of TLs and AMs; TL endorsement | HR/Mgmt | Creatives only; setting off (R11.3) | Requests from TLs and AMs |
+| Q7 | Emergency overtime without approval | HR/Mgmt | "Held: after the fact" (R13.2) | Approval flow for emergencies |
+| Q8 | Rejected overtime and project hours | Mgmt/Finance | Logged time stays; counts toward warning; setting on (R13.4) | Budget and warning |
+| Q9, Q10, Q11, Q12 | TOIL, pay, bonuses, allowances, overhead | HR/Mgmt, Finance | Not in pilot (R20) | Phase 2 |
+| Q18 | Completion percentage | Mgmt/AM | Not shown | Hours-vs-progress |
+| Q19 (Phase 2 part) | Retainer revenue assignment | Finance/Mgmt | Monthly BHD value optional (D8) | Phase 2 margin |
+| Q20, Q21, Q22, Q23 | Freelancer cost, buffer, valuation, metric target | Finance/Mgmt | Not in pilot | Phase 2 and metric 1 |
+| Q29 | Retainer warning basis with roll-over | Mgmt/AM | Setting `retainer_warning_basis`, default total with roll-over (section 1) | Retainer warnings |
+
+### 9.2 Design questions (D) that the intent does not answer
+
+**Blocks build** marks items the build cannot start without.
+
+- **D1. Weekly approval unit (Q28 says "approved weekly" but not what a week is).** Design uses per-entry approval; the weekly view is a grouping. Needed: first day of the week (the Bahrain weekend is Friday and Saturday, so the week is likely Sunday–Thursday, but this must be confirmed). **Blocks build** (weekly view and the week selector).
+- **D2. Edits to approved entries.** Interim: approver returns the entry with a reason, logger re-enters it (R10.6). Needed: whether the logger may edit an approved entry directly and whether that re-opens approval. **Blocks build** of R10 edit flow.
+- **D3. Hour granularity.** Interim default 0.25 hours (R8.5). Needed: the real granularity or whether minutes are used. **Blocks build** of the time log input.
+- **D4. Back-dating limits and creative task scope.** Interim: entries allowed in the current approval week, and creatives log only to tasks assigned to them or their department (R8.2, R8.4). Needed: the limit on how far back, and whether creatives may log to any task on a project they work on. **Blocks build** of the time log validation.
+- **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
+- **D6. People in more than one department.** Interim: one department per person.
+- **D7. Freelancer department.** Interim: no department. Needed: whether freelancers belong to a department for any reason (intent silent).
+- **D8. Monthly BHD value for retainers.** The intent says "BHD project values and billable scope change amounts" are exported, but does not say a retainer has a monthly BHD value. Interim: optional per period, exported only when entered. **Blocks build** of the retainer BHD field and export (not Phase 2 margin).
+- **D9. One role per user.** Interim: one role. Needed: whether Management or Finance/HR can also be a Team Lead or a Creative, and whether a person can be both Finance/HR and Management. **Blocks build** of the role model.
+- **D10. Enforcement of budget overrun.** The intent says the warning comes before an overrun and "passing 100% is the overrun itself". It does not say whether logging past the budget is blocked. Interim: warned, not blocked (R5.5). Needed: confirm.
+- **D11. Logging against a pending scope change.** Intent says the change is logged before work starts, but not what happens if work is logged first. Interim: refuse (R6, last criterion). **Blocks build** of R6 enforcement. Needs a decision.
+- **D12. Timezone and week.** The intent does not state the timezone (C1). Needed for day boundaries and weekly approval.
+- **D13. Re-raising the 75% warning** after usage drops and rises again. Interim: re-raised once it has been cleared (R9.2).
+- **D14. Warning channel.** Intent does not say how warnings reach people. Interim: in-app dashboard only.
+- **D15. Absent Team Lead.** Intent says "away or not responded" without defining away, and gives no waiting period. Interim: Management may decide at any time, recorded as skipped (R12.3). Needed: a definition of "away" if it matters for reporting.
+- **D16. Login path.** Filament's own login and Fortify's login both exist. Needed: confirm the Fortify two-factor step is required in front of `/admin` (section 6).
+- **D17. Finance/HR overtime detail.** Interim: approved rows only, without reasons (R14.4). Needed: whether the reason is visible to Finance.
+- **D18. Account Manager visibility of overtime on their projects.** Intent does not say. Interim: none (R14.5).
+- **D19. Linked hours versus approved hours.** Interim: linked hours capped at approved hours, with the cap enforced in the application (R15.3). Needed: whether a cap is wanted or whether over-approval is only a warning.
+- **D20. Workload view for Account Managers.** Intent lists the view for Management and Team Leads only. Interim: not shown to Account Managers (R19).
+- **D21. Freelancer status updates.** Intent lists freelancers as viewing tasks and logging hours, not updating status. Interim: no status change for freelancers.
+- **D22. Management logging time.** Intent says Team Leads and Account Managers log hours; it is silent on Management. Interim: Management does not log in the pilot.
+- **D23. Account Manager sight of individual hours.** Intent says AMs see "logged hours" on other AMs' projects but does not say whether AMs see per-person hours on their own projects. Interim: per-person on own projects, as an assumption (flagged).
+- **D24. Aggregate visibility for Team Leads and Creatives (Resolved — Accepted Risk, 2026-12-25).** Decided by the project owner. Two-contributor threshold dropped.
+  - **Team Leads:** See their own department's tasks and hour subtotal, plus overall project budget consumption rounded to the nearest whole percentage and the 75% warning badge when reached. Never see project-wide total used hours or total project hour budget fields.
+  - **Creatives:** See their own logged hours, their own assigned tasks' estimated hours, colleagues' task names and statuses, and the same plain rounded percentage (including values above 75%, without the 75% warning alert or badge). Never see project-wide total used hours, total project hour budget fields, or colleagues' task estimates.
+  - **Accepted Risk 1 (Single-department project, no AM/freelancer hours):** When only one department logs time, the Team Lead's department subtotal equals total project hours used (`subtotal ÷ percentage = approximate total hour budget`), which leaks no external hours.
+  - **Accepted Risk 2 (AM/freelancer on a single-department project, or differential inference over time):** Because freelancers (D7) and Account Managers have no department, their hours raise the project total without appearing in any department subtotal. If an Account Manager or freelancer logs hours on an otherwise single-department project, or if a Team Lead or Creative tracks percentage shifts before and after logging hours with no concurrent external activity, they can deduce the total hour budget and external hours (which may belong to one person) across multiple snapshots.
+  - **Reason:** Team Leads and Creatives need budget pacing visibility to manage work and deadlines, keeping one consistent rule avoids fragile edge-case logic, and we assume multiple contributors normally log concurrently.
+- **D25. Integrations.** Confirm there is no API, webhook, or import into the existing payroll or invoicing tool. Interim: none.
+- **D26. Historical data.** The intent says start with active and new projects and current staff. Needed: confirm no historical import is in the pilot. Interim: none.
+- **D27. User provisioning.** Intent says Management manages access by implication but does not say who creates accounts, how invitations are sent, or whether password setup by email is used. Interim: Management creates accounts; email delivery of setup is not specified.
+- **D28. Audit retention.** Intent does not say how long records are kept. Interim: kept indefinitely in the pilot.
+
+### 9.3 Assumptions made
+
+- A1. Single agency means no tenant key and no multi-agency code path (R1, section 5).
+- A2. One role per user (D9) and, for Creatives and Team Leads, one department (D6).
+- A3. A task is required for every time entry, so the project is derived through the task (section 3).
+- A4. Approval is per entry; the weekly view is a grouping and does not create a separate approval record.
+- A5. Hours are decimal, with BHD at 3 decimal places (the BHD unit convention).
+- A6. No file storage; tasks hold an external link only (intent).
+- A7. Logged hours count toward the warning whether pending or approved (intent).
+- A8. Finance/HR exports only approved rows (intent) and the export contains no BHD figure outside project values and billable scope change amounts (intent).
+- A9. Freelancers see their own tasks and their planned hours, and project names only for the projects where they hold tasks (R7.4, R17.5). The name visibility is an assumption.
+- A10. Superseded by D24: Creatives no longer see total planned or logged hours on a project, only the rounded percentage, their own task estimates and their own logged hours.
+
+### 9.4 Package and configuration gaps (summary)
+
+- G1 Flux Pro not installed; no date picker or tabs in the free set.
+- G2 No Pest browser plugin; responsive checks are manual.
+- G3 No XLSX writer declared; pilot ships CSV.
+- G4 No Sanctum and no permission package; not needed.
+- G5 Framework behaviour not checked against documentation; search tool unavailable to this agent.
+- C1 Timezone is UTC in config; must be changed to the agency zone once confirmed (D12).
+- C2 Fortify registration is enabled in config; must be disabled for the pilot (R1.2).
+- C3 `User` does not implement the Filament panel-access rule; required before `/admin` is safe (section 6).
+
+No dependency has been added or changed in producing this document.
