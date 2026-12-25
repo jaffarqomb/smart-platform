@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Project rules
+
 - Smart platform: project tracking, teams, overtime, financial benefits, decision support.
 - docs/intent.md and docs/design.md are the source of truth.
 - Never invent overtime or pay rules. Ask.
