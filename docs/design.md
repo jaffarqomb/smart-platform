@@ -32,7 +32,7 @@ Package gaps (no dependency changes are proposed here):
 
 Configuration facts that the design must change (configuration, not dependencies):
 
-- C1. `config/app.php` sets `timezone` to `UTC`. The pilot is for a Bahrain agency. The timezone must be set to the agency's zone before daily logging and weekly approval are built. The intent does not state the zone (see D12).
+- C1. `config/app.php` sets `timezone` to `UTC`. It must be set to `Asia/Bahrain` before daily logging and weekly approval are built (D12, resolved 2026-12-25).
 - C2. `config/fortify.php` enables `Features::registration()`. The intent makes this an internal tool with no self-service sign-up. Registration must be turned off (see R1).
 - C3. `User` does not implement Filament's panel-access contract. Without it, any authenticated user can reach `/admin` (see R2 and section 6).
 
@@ -197,8 +197,8 @@ Intent: Time logging and approval; Project tracking step 3.
 
 Requirements:
 
-- R8.1 Each time entry is for one task, one work date, and one number of hours.
-- R8.2 Entries are logged daily. Entries may be logged for the day or earlier days within the current approval week (Gap, D4 for back-dating limits).
+- R8.1 Each time entry is for one task, one work date, and one number of hours. An ordinary entry has `hours > 0`; only an adjustment entry (R10.9) may be negative.
+- R8.2 Entries are logged daily. Entries may be logged for the day or earlier days within the current approval week, which runs Sunday through Saturday in `Asia/Bahrain` (D1, D12; Gap, D4 for back-dating limits).
 - R8.3 A logged entry counts toward the 75% warning immediately, before approval.
 - R8.4 Creatives log to tasks assigned to them or to their department (Gap, D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them.
 - R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
@@ -208,7 +208,8 @@ Acceptance criteria:
 - `it('saves a time entry against a task with a work date and hours')`.
 - `it('counts a logged entry toward the budget warning before it is approved')`.
 - `it('refuses a Freelancer time entry on a task that is not theirs')`.
-- `it('refuses a negative or zero hour value')`.
+- `it('refuses a negative or zero hour value on an ordinary entry')`: adjustment entries follow R10.9 and R10.10 instead.
+- `it('dates a new entry by the Bahrain day and week')`: Given `$this->travelTo('2026-12-26 22:00:00 UTC')`, when a Creative opens the time log, then the default `work_date` is Sunday `2026-12-27` and it belongs to the Sunday to Saturday approval week that starts that day. That instant is Saturday 22:00 UTC and Sunday 01:00 in Bahrain. Run it once under `UTC` first: it should fail, which shows it tests the timezone and not date arithmetic.
 
 ### R9. The 75% hour-budget warning
 
@@ -247,9 +248,12 @@ Requirements:
 - R10.3 Freelancers' entries are approved by the Account Manager of the project the task belongs to.
 - R10.4 Team Leads' and Account Managers' entries are approved by Management.
 - R10.5 Approvers cannot approve their own entries.
-- R10.6 An approved entry is locked for the logger. A correction is made by the approver returning it with a reason, after which the logger re-enters it (**INTERIM**, D2).
+- R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger re-enters it. Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. The lock comes from the stamp, not from the calendar month ending (D2).
 - R10.7 Finance/HR cannot edit any entry (intent).
 - R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
+- R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment. Its hours are not zero (`hours != 0`).
+- R10.10 An adjustment is saved inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `original_hours + sum(existing adjustments) + new_adjustment >= 0`.
+- R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated (R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
 
 Acceptance criteria:
 
@@ -259,6 +263,12 @@ Acceptance criteria:
 - `it('refuses an approval of an entry by its own logger')`.
 - `it('refuses an edit to an approved entry by Finance/HR')`.
 - `it('returns an approved entry to the logger with a reason')`.
+- `it('refuses to return or edit an exported entry')`.
+- `it('accepts an adjustment that brings the net to 0.00 hours')`: Given an exported 5.00h entry, an adjustment of -5.00h is saved.
+- `it('refuses an adjustment that takes the net below zero')`: Given an exported 5.00h entry, an adjustment of -5.25h is refused.
+- `it('refuses a zero-hour adjustment')`.
+- `it('refuses an adjustment of an adjustment')`.
+- `it('counts an adjustment in the period of the original work date')`.
 - `it('shows Finance/HR no entry that is not approved')`.
 
 ### R11. Overtime requests
@@ -359,12 +369,14 @@ Intent: Monthly export for Finance (Q26 closed).
 
 Requirements:
 
-- R16.1 The export is generated on demand for a calendar month, by Management or Finance/HR.
+- R16.1 The export is generated on demand for a calendar month, by Management or Finance/HR, as a draft preview or as Finalise & Export Month.
 - R16.2 Included: approved regular hours, approved overtime hours and approved freelancer hours, by person and project; BHD project values and billable scope change amounts.
 - R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, rejected overtime, held requests, and any BHD figure for a project not included in the period.
-- R16.4 Each entry appears once, in one category, with its work date (interim Q4).
-- R16.5 Each export is recorded with the requester, the month, the time and the row count.
+- R16.4 Each entry appears once, in one category, with its work date (interim Q4). Across finalised batches, every approved record is exported exactly once.
+- R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time and the row count.
 - R16.6 Format: CSV in the pilot (G3).
+- R16.7 A draft CSV download creates no batch, stamps nothing and locks nothing.
+- R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included.
 
 Acceptance criteria:
 
@@ -372,7 +384,10 @@ Acceptance criteria:
 - `it('exports each entry once with its work date')`.
 - `it('excludes pending, rejected and held rows')`.
 - `it('excludes any pay-rate, cost or margin column')`.
-- `it('records each export with requester, month and row count')`.
+- `it('records each finalisation with requester, period end and row count')`.
+- `it('leaves rows unlocked after a draft preview')`.
+- `it('exports nothing twice when Finalise is clicked twice')`.
+- `it('includes a late-approved prior-month entry in the next batch')`.
 - `it('refuses an export to Creatives, Team Leads, Account Managers and Freelancers')`.
 
 ### R17. Visibility of hours and BHD figures
@@ -511,7 +526,10 @@ erDiagram
     USERS |o--o{ OVERTIME_REQUESTS : "endorses (endorsed_by)"
     USERS |o--o{ OVERTIME_REQUESTS : "decides (decided_by)"
     BUDGET_PERIODS ||--o{ BUDGET_ALERTS : "raises"
-    USERS ||--o{ MONTHLY_EXPORTS : "requests"
+    USERS ||--o{ EXPORT_BATCHES : "finalises"
+    EXPORT_BATCHES |o--o{ TIME_ENTRIES : "locks"
+    EXPORT_BATCHES |o--o{ OVERTIME_REQUESTS : "locks"
+    TIME_ENTRIES |o--o{ TIME_ENTRIES : "adjusts"
     USERS ||--o{ AUDIT_EVENTS : "acts"
 
     USERS {
@@ -595,6 +613,8 @@ erDiagram
         bigint task_id FK
         bigint user_id FK
         bigint overtime_request_id FK "nullable"
+        bigint adjusts_time_entry_id FK "nullable, set on adjustments only"
+        bigint export_batch_id FK "nullable"
         date work_date
         decimal hours "4,2"
         string note "nullable"
@@ -615,6 +635,7 @@ erDiagram
         boolean after_the_fact
         string status "pending, approved, rejected, held"
         decimal approved_hours "5,2, nullable"
+        bigint export_batch_id FK "nullable"
         string endorsement "pending, endorsed, declined, skipped"
         bigint endorsed_by_user_id FK "nullable"
         string endorsement_reason "nullable"
@@ -631,11 +652,11 @@ erDiagram
         timestamp raised_at
         timestamp cleared_at "nullable"
     }
-    MONTHLY_EXPORTS {
+    EXPORT_BATCHES {
         bigint id PK
-        bigint requested_by_user_id FK
-        date month
-        timestamp generated_at
+        bigint finalised_by_user_id FK
+        date period_end
+        timestamp finalised_at
         integer row_count
     }
     AUDIT_EVENTS {
@@ -657,7 +678,9 @@ erDiagram
 
 Constraints the diagram does not show (enforced in the application and tested):
 
-- `time_entries.hours` > 0 and within the hour granularity (D3).
+- `time_entries.hours` > 0 for ordinary entries and != 0 for adjustments, within the hour granularity (D3).
+- `adjusts_time_entry_id` points only to an ordinary entry, and the net of an entry and its adjustments is never below zero (R10.9, R10.10).
+- A row with an `export_batch_id` is never changed (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
 - `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
 - `budget_alerts`: at most one open (`cleared_at` null) warning per budget period.
@@ -799,7 +822,8 @@ Each action authorizes via policy before mutating state and validates input. No 
 - `CreateScopeChange`, `RecordClientApproval`, `DecideScopeChange`: R6.
 - `CreateTask`, `AssignTask`, `UpdateTaskStatus`, `AddTaskNote`: R7.
 - `SetBudgetPeriod`, `SetRetainerPolicy`: R5.
-- `GenerateMonthlyExport`: creates the export and an audit record, returns a download link (R16).
+- `GenerateMonthlyExport`: builds a draft CSV and an audit record; stamps nothing (R16.7).
+- `FinaliseMonthlyExport`: creates the export batch, stamps the claimed rows and writes an audit record, in one transaction (R16.8).
 - `SetInterimSetting`: Management only, audited (R22).
 
 ---
@@ -833,7 +857,7 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | Shows held requests first |
 | S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
 | S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
-| S22 | Monthly export | Management, Finance/HR | Month picker, row count, generate, download CSV, export history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows |
+| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows |
 | S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
 | S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
 
@@ -863,8 +887,8 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 
 **Blocks build** marks items the build cannot start without.
 
-- **D1. Weekly approval unit (Q28 says "approved weekly" but not what a week is).** Design uses per-entry approval; the weekly view is a grouping. Needed: first day of the week (the Bahrain weekend is Friday and Saturday, so the week is likely Sunday–Thursday, but this must be confirmed). **Blocks build** (weekly view and the week selector).
-- **D2. Edits to approved entries.** Interim: approver returns the entry with a reason, logger re-enters it (R10.6). Needed: whether the logger may edit an approved entry directly and whether that re-opens approval. **Blocks build** of R10 edit flow.
+- **D1. Weekly approval unit. Resolved (2026-12-25),** confirmed by Management/HR. The approval week runs Sunday through Saturday, matching the Sunday to Thursday workweek and the Friday and Saturday weekend. Friday and Saturday hours belong to the week that just ended. Approval stays per entry.
+- **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; exported entries are immutable and are corrected by adjustment entries (R10.6, R10.9 to R10.11). Still open: who may create an adjustment and whether it needs approval. Until it is approved it is not exported (R16.8).
 - **D3. Hour granularity.** Interim default 0.25 hours (R8.5). Needed: the real granularity or whether minutes are used. **Blocks build** of the time log input.
 - **D4. Back-dating limits and creative task scope.** Interim: entries allowed in the current approval week, and creatives log only to tasks assigned to them or their department (R8.2, R8.4). Needed: the limit on how far back, and whether creatives may log to any task on a project they work on. **Blocks build** of the time log validation.
 - **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
@@ -874,7 +898,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D9. One role per user.** Interim: one role. Needed: whether Management or Finance/HR can also be a Team Lead or a Creative, and whether a person can be both Finance/HR and Management. **Blocks build** of the role model.
 - **D10. Enforcement of budget overrun.** The intent says the warning comes before an overrun and "passing 100% is the overrun itself". It does not say whether logging past the budget is blocked. Interim: warned, not blocked (R5.5). Needed: confirm.
 - **D11. Logging against a pending scope change.** Intent says the change is logged before work starts, but not what happens if work is logged first. Interim: refuse (R6, last criterion). **Blocks build** of R6 enforcement. Needs a decision.
-- **D12. Timezone and week.** The intent does not state the timezone (C1). Needed for day boundaries and weekly approval.
+- **D12. Timezone and week. Resolved (2026-12-25).** `config/app.php` `timezone` will be set to `Asia/Bahrain` (Option A; not changed yet). Stored timestamps, `today()`, the Sunday to Saturday approval week and export cutoffs all use it. Safe because Bahrain has no daylight saving time and there is no existing data. What this gives up: stored database timestamps are Bahrain local time (UTC+3), not UTC, which matters if an external system ever reads the database directly.
 - **D13. Re-raising the 75% warning** after usage drops and rises again. Interim: re-raised once it has been cleared (R9.2).
 - **D14. Warning channel.** Intent does not say how warnings reach people. Interim: in-app dashboard only.
 - **D15. Absent Team Lead.** Intent says "away or not responded" without defining away, and gives no waiting period. Interim: Management may decide at any time, recorded as skipped (R12.3). Needed: a definition of "away" if it matters for reporting.
@@ -917,7 +941,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - G3 No XLSX writer declared; pilot ships CSV.
 - G4 No Sanctum and no permission package; not needed.
 - G5 Framework behaviour not checked against documentation; search tool unavailable to this agent.
-- C1 Timezone is UTC in config; must be changed to the agency zone once confirmed (D12).
+- C1 Timezone is UTC in config; must be changed to `Asia/Bahrain` (D12).
 - C2 Fortify registration is enabled in config; must be disabled for the pilot (R1.2).
 - C3 `User` does not implement the Filament panel-access rule; required before `/admin` is safe (section 6).
 
