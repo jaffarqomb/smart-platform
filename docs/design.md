@@ -469,9 +469,8 @@ Acceptance criteria:
 - `it('exports each entry once with its work date')`.
 - `it('excludes pending and rejected rows')`.
 - `it('omits fixed-fee project values from the export while the billing schedule is open')`.
-- `it('stamps only the retainer periods that have started')`: April Finalise stamps the April retainer period with `$batch->id`, and leaves a fixed-fee period starting 2026-04-01 and a May retainer period starting 2026-05-01 with `export_batch_id === null`.
-- `it('exports a billed scope change once')`: a billed, client-approved scope change decided and approved on or before `period_end` is stamped, and is not in the next month's export.
-- `it('locks billed amounts but not hours after export')`: editing `value_bhd` on a stamped period or `amount_bhd` on a stamped scope change is refused, and editing `base_hours` on the stamped period succeeds.
+- `it('stamps the April retainer period only and locks its amount')`: April Finalise stamps the April retainer period (with a `value_bhd`) with `$batch->id`, and leaves a fixed-fee period (`period_start = 2026-04-01`) and a May retainer period (`period_start = 2026-05-01`) with `export_batch_id === null`. Editing `value_bhd` on the stamped row is refused; editing `base_hours` succeeds.
+- `it('claims a billed scope change once, in the month both approvals are in')`: Finalise April, then May. A scope change approved by the client and decided by Management in April is in April's export only, and editing its `amount_bhd` afterwards is refused. One decided on 2026-04-28 with `client_approved_at` 2026-05-03 is held out of April and claimed once in May. The second case is seeded directly: R6.3 requires client approval before a bill decision, so the app cannot currently produce it.
 - `it('excludes any pay-rate, cost or margin column')`.
 - `it('records each finalisation with requester, period end and row count')`.
 - `it('leaves rows unlocked after a draft preview')`.
