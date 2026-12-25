@@ -217,7 +217,7 @@ Requirements:
   - **Editing a pending ordinary entry** (`pending` to `pending`): `hours`, `note`, the assigned `task_id` (R8.4, R15.2; a new task that has a department must match the entry's `department_id`) and `work_date` can change. `work_date` stays within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
   - **Editing a pending adjustment**: `hours` (R10.10) and `note` only.
 - R8.3 A logged entry counts toward the 75% warning immediately, before approval. A `voided` entry counts toward nothing.
-- R8.4 Creatives can log ordinary entries only to tasks assigned directly to them, or to their department's tasks (`task.department_id === user.department_id`), on projects they work on (D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them. Management does not log time (D22). The rule is checked when an entry is created and when its `task_id` changes; keeping the same task on a pending edit or resubmission is not re-checked, so a transfer does not strand an open entry. Void & Replace has its own rule (R10.12).
+- R8.4 Creatives can log ordinary entries only to tasks assigned directly to them, or to their department's tasks (`task.department_id === user.department_id`), on projects they work on (D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them. Management does not log time (D22). The rule is checked when an entry is created and when its `task_id` changes; keeping the same task on a pending edit or resubmission is not re-checked, so a transfer does not strand an open entry. Void & Replace has its own rule (R10.12), as does approved overtime after a transfer (R15.4).
 - R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
 
 Acceptance criteria:
@@ -371,7 +371,7 @@ Intent: Overtime approval route; Q6 and Q27 (closed).
 
 Requirements:
 
-- R12.1 Each request goes to the requester's Team Lead first.
+- R12.1 Each request goes first to the Team Lead of the department recorded on the request (`overtime_requests.department_id`, copied from the requester's `department_id` at submission and never changed), even if the requester has since transferred.
 - R12.2 The Team Lead may endorse, or decline with a reason. A declined request still goes to Management, marked "not endorsed" with the reason.
 - R12.3 If the Team Lead has not responded when Management decides, the endorsement is recorded as "skipped". The platform does not define "away" and has no absence waiting period (Gap, D15).
 - R12.4 An endorsement after Management has decided is refused.
@@ -383,6 +383,7 @@ Acceptance criteria:
 - `it('passes a declined request to Management marked not endorsed with the reason')`.
 - `it('records the endorsement as skipped when Management decides before the Team Lead responds')`.
 - `it('refuses an endorsement by a Team Lead of another department')`.
+- `it('keeps a request with the submitting department after a transfer')`: Ahmed submits a request in Design and moves to Video. The Video Team Lead cannot endorse it; the Design Team Lead can.
 - `it('refuses an endorsement after Management has decided')`.
 
 ### R13. Management decision on overtime
@@ -409,7 +410,7 @@ Intent: Overtime; Users and roles.
 Requirements:
 
 - R14.1 Creatives see their own requests and their status only.
-- R14.2 Team Leads see requests from their department (for endorsement and for the department view).
+- R14.2 Team Leads see requests whose `department_id` is their department (for endorsement and for the department view).
 - R14.3 Management sees all requests with requester, project, reason, endorsement state (endorsed, declined, skipped) and decision, and sees overtime hours by person and project.
 - R14.4 Finance/HR sees approved overtime only: requester, project, work date, approved hours. Reasons and endorsement text are not shown (D17).
 - R14.5 Account Managers: visibility of overtime on their projects is a Gap (D18). Interim: none.
@@ -430,10 +431,14 @@ Requirements:
 - R15.1 An overtime request can have time entries linked to it, each entry with a work date and hours.
 - R15.2 The linked entry's project must match the request's project (application rule).
 - R15.3 An entry is linked to at most one request, and the request's approved hours cap the linked hours (**INTERIM**, D19).
+- R15.4 **INTERIM (D30):** an employee who transfers can still log against their own approved request from the old department. The entry is accepted when its task is on the request's project (R15.2), belongs to the request's department (`task.department_id === overtime_request.department_id`) and is not `done`. This is exempt from R8.4's current-department rule, at creation and on a pending edit. The entry copies `department_id` from the request, so the old department's Team Lead approves it. All other date, cap and refusal rules still apply.
+- R15.5 Management's review list shows entries where `time_entry.user.department_id !== overtime_request.department_id`. It is worked out when the list is read; there is no flag column.
 
 Acceptance criteria:
 
 - `it('links time entries to an approved overtime request on the same project')`.
+- `it('accepts approved overtime logged after a transfer')`: after moving from Design to Video, Ahmed logs on a Design task on the request's project. The entry has `department_id` = Design, the Design Team Lead approves it, and it appears on Management's review list.
+- `it('refuses the post-transfer exemption without an approved request')`: the same entry is refused with no `overtime_request_id`, with a request that is not approved, or on a task of another project or department.
 - `it('refuses a link to a request on a different project')`.
 - `it('counts an entry linked to a request once in the export')`.
 
@@ -447,11 +452,12 @@ Requirements:
 - R16.2 Included: approved regular hours, approved overtime hours and approved freelancer hours, by person and project; BHD project values (fixed-fee values are held, R16.9) and billable scope change amounts.
 - R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, rejected overtime, and any BHD figure for a project not included in the period.
 - R16.4 Each entry appears once, in one category, with its work date (interim Q4). Across finalised batches, every approved record is exported exactly once.
-- R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time and the row count.
+- R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time, the row count and `frozen_csv`, the exact CSV produced from the claimed rows.
 - R16.6 Format: CSV in the pilot (G3).
 - R16.7 A draft CSV download creates no batch, stamps nothing and locks nothing.
-- R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included. It locks each row it claims with `lockForUpdate()`, then sets `export_batch_id = $batch->id` and `version = version + 1` on each time entry.
+- R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included. It locks each row it claims with `lockForUpdate()`, then sets `export_batch_id = $batch->id` and `version = version + 1` on each time entry. In the same transaction it writes the CSV of the claimed rows to `export_batches.frozen_csv`, which is never changed afterwards.
 - R16.9 **INTERIM (D29):** until Finance/Management confirms the fixed-fee billing schedule, fixed-fee `budget_periods` are held: never stamped, and their BHD project values are left out of the CSV (`budget_periods` has no `export_batch_id` column yet; it is added with the schedule). This is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
+- R16.10 A finalised file is downloaded by batch, from `/exports/batches/{exportBatch}/download`. It streams `frozen_csv` as stored and never re-reads users, departments, projects or time entries, so later approvals and renames do not alter it.
 
 Acceptance criteria:
 
@@ -464,6 +470,7 @@ Acceptance criteria:
 - `it('leaves rows unlocked after a draft preview')`.
 - `it('exports nothing twice when Finalise is clicked twice')`.
 - `it('includes a late-approved prior-month entry in the next batch')`.
+- `it('re-downloads a finalised file byte for byte')`: finalise April (`$batch`), then approve a late March entry and rename the employee and the project. `/exports/batches/{$batch->id}/download` returns the same bytes as the original export.
 - `it('refuses an export to Creatives, Team Leads, Account Managers and Freelancers')`.
 
 ### R17. Visibility of hours and BHD figures
@@ -570,7 +577,7 @@ Notes on normal form:
 - Hours are stored once, on the time entry. The project of an entry is reached through its task. Project is not stored on the entry (3NF: no transitive dependency).
 - The department of a person is stored once, on the user. The Team Lead of a department is stored once, on the department.
 - `time_entries.department_id` records which department did the work. It is a historical fact about the entry, not a copy of `users.department_id` (which changes on transfer), so it does not break 3NF. It is set at creation and never changed:
-  - New ordinary entry: the logger's `department_id` at creation (null for freelancers and Account Managers).
+  - New ordinary entry: the logger's `department_id` at creation (null for freelancers and Account Managers). An entry linked to an overtime request copies the request's `department_id` instead (R15.4).
   - Adjustment (`adjusts_time_entry_id` set): the parent's `department_id`, never the logger's or creator's current department.
   - Replacement (`replaces_time_entry_id` set): the voided entry's `department_id` (null for freelancers).
 - Every Team Lead query on time entries and every `TimeEntryPolicy` method compares `$teamLead->department_id === $timeEntry->department_id`, on the entry itself.
@@ -600,6 +607,7 @@ erDiagram
     USERS ||--o{ TASK_NOTES : "writes"
     TASKS ||--o{ TIME_ENTRIES : "receives"
     DEPARTMENTS |o--o{ TIME_ENTRIES : "did the work"
+    DEPARTMENTS |o--o{ OVERTIME_REQUESTS : "submitted from"
     USERS ||--o{ TIME_ENTRIES : "logs"
     USERS |o--o{ TIME_ENTRIES : "approves (approved_by)"
     OVERTIME_REQUESTS |o--o{ TIME_ENTRIES : "covers"
@@ -716,6 +724,7 @@ erDiagram
     OVERTIME_REQUESTS {
         bigint id PK
         bigint user_id FK
+        bigint department_id FK "nullable, copied from requester at submission, immutable"
         bigint project_id FK
         date work_date
         decimal requested_hours "5,2"
@@ -746,6 +755,7 @@ erDiagram
         date period_end
         timestamp finalised_at
         integer row_count
+        longtext frozen_csv "written at finalisation, immutable"
     }
     AUDIT_EVENTS {
         bigint id PK
@@ -834,7 +844,7 @@ Notes on the matrix:
 - `ProjectPolicy::viewBhd`: Management, Finance/HR, or the project's Account Manager. No other role.
 - `TimeEntryPolicy::view` for a Team Lead: `$teamLead->department_id === $timeEntry->department_id`.
 - `TimeEntryPolicy::approve`: a Creative's entry needs the Team Lead with `$teamLead->department_id === $timeEntry->department_id`; a Freelancer's needs the project's `account_manager_user_id`; a Team Lead's or Account Manager's needs Management. Nobody approves their own entry. An adjustment is also refused to its creator, and routes as in R10.13.
-- `OvertimeRequestPolicy::endorse`: the actor is the Team Lead of the requester's department, and no decision exists.
+- `OvertimeRequestPolicy::endorse`: `$teamLead->department_id === $overtimeRequest->department_id` (not the requester's current department), and no decision exists.
 - `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending.
 - `ScopeChangePolicy::decide`: actor is Management.
 - `MonthlyExportPolicy`: actor is Management or Finance/HR.
@@ -850,7 +860,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 2. **Query scoping.** Each model that holds hours or money exposes a scope named for the viewer (for example "visible to this user"). Controllers and Livewire components never query the base model for a list; they use the scope. The scope is the single place that decides which rows a role sees (R17). Tests cover each role against each scope.
 3. **Policies.** Every write and every single-record read goes through a policy (section 4). A query scope alone is not sufficient for single-record routes.
 4. **Component state.** Livewire public properties and rendered attributes are sent to the browser. A figure a role may not see is never loaded into a component property, a view model, a JSON payload or an HTML attribute for that role. Restricted figures are omitted at the data-building step, not hidden in the view (R17.1–R17.5).
-5. **Exports and downloads.** The export file is generated per request, for the requester's role, and is not stored in a public folder. The download route requires the export policy. Each export records who generated it (R16.5).
+5. **Exports and downloads.** A draft preview is generated per request. A finalised file is served from `export_batches.frozen_csv` (R16.10). Neither is stored in a public folder, and both routes require the export policy. Each export records who generated it (R16.5).
 
 Isolation boundaries by role:
 
@@ -902,14 +912,15 @@ All routes use the existing `auth` and `verified` middleware. Each route is also
 | `/overtime/{request}` | Livewire page | Per OvertimeRequestPolicy | Request detail with endorsement and decision |
 | `/workload` | Livewire page | Management (all), Team Lead (dept) | Combined planned hours per person |
 | `/exports/monthly` | Livewire page with month input | Management, Finance/HR | Choose month, see row count, generate |
-| `/exports/monthly/{month}.csv` | HTTP file download | Management, Finance/HR | Download generated CSV (policy-checked, not stored publicly) |
+| `/exports/monthly/{month}/preview` | HTTP file download | Management, Finance/HR | Draft preview of unfinalised rows (policy-checked, not stored) |
+| `GET /exports/batches/{exportBatch}/download` | HTTP file download | Management, Finance/HR | Stream the frozen CSV of a finalised batch (policy-checked) |
 | `/admin` | Filament panel, existing | Management, Finance/HR (R2) | Reference data, users, departments, clients, interim settings, audit view |
 
 ### 7.3 Livewire actions (server-side, validated and authorized)
 
 Each action authorizes via policy before mutating state and validates input. No action returns a restricted figure to a role that may not see it.
 
-- `LogTimeEntry`: save a time entry (task, work date, hours, note). Authorized by TimeEntryPolicy::create. Returns the new hours and whether a warning was raised.
+- `LogTimeEntry`: save a time entry (task, work date, hours, note, and optionally `overtime_request_id`, which must be the logger's own request; R15.2 to R15.4). Authorized by TimeEntryPolicy::create. Returns the new hours and whether a warning was raised.
 - `ApproveTimeEntry`, `ReturnTimeEntry`: per entry, by the approver (R10). Both take the `version` the review screen loaded (R10.15). Return requires a reason.
 - `UpdateTimeEntry`, `CancelTimeEntry`: the owner, on a `pending` entry (R8.2, R10.14); `CancelTimeEntry` also covers Void/Cancel on a `returned` entry.
 - `ResubmitTimeEntry`, `VoidAndReplaceTimeEntry`: the logger, on a returned entry (R8.2, R10.12).
@@ -922,7 +933,7 @@ Each action authorizes via policy before mutating state and validates input. No 
 - `TransferUserDepartment`: Management, from the admin panel. Changes the department, unassigns tasks and notifies the old Team Lead (R7.6).
 - `SetBudgetPeriod`, `SetRetainerPolicy`: R5.
 - `GenerateMonthlyExport`: builds a draft CSV and an audit record; stamps nothing (R16.7).
-- `FinaliseMonthlyExport`: creates the export batch, stamps the claimed rows and writes an audit record, in one transaction (R16.8).
+- `FinaliseMonthlyExport`: creates the export batch, stamps the claimed rows, stores `frozen_csv` and writes an audit record, in one transaction (R16.8).
 - `SetInterimSetting`: Management only, audited (R22).
 
 ---
@@ -936,7 +947,7 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | # | Screen | Roles | Shows | Key Flux components | Notes |
 | --- | --- | --- | --- | --- | --- |
 | S1 | Login | Guest | Fortify login, 2FA challenge | `card`, `input`, `button`, `callout` | Single login path (D16) |
-| S2 | Management dashboard | Management | Warnings at 75%, overtime awaiting decision, entries awaiting approval, workload summary | `card`, `progress`, `badge`, `table` | No restrictions |
+| S2 | Management dashboard | Management | Warnings at 75%, overtime awaiting decision, entries awaiting approval, workload summary, post-transfer overtime review list (R15.5) | `card`, `progress`, `badge`, `table` | No restrictions |
 | S3 | Account Manager dashboard | AM | Warnings on all projects, own projects' BHD, scope changes awaiting client approval, retainer months | `card`, `progress`, `badge`, `table` | BHD only on own projects |
 | S4 | Team Lead dashboard | TL | Department tasks, entries awaiting approval, overtime awaiting endorsement, rounded percentage and 75% warning badge on dept projects, own department hour subtotal, workload | `card`, `badge`, `table`, `progress` | No project total used hours or total hour budget, no BHD |
 | S5 | Creative home | Creative | Own tasks with own estimated hours, log today, own logged hours, rounded project percentage (including above 75%), own overtime status | `card`, `table`, `badge`, `progress` | No project total used hours or total hour budget, no warning badge, no BHD, no colleague hours |
@@ -956,7 +967,7 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | — |
 | S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
 | S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
-| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9) |
+| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history with per-batch download | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9) |
 | S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
 | S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
 
@@ -1024,6 +1035,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D28. Audit retention.** Intent does not say how long records are kept. Interim: kept indefinitely in the pilot.
 
 - **D29. Fixed-fee billing schedule. Open (Finance/Management).** Upfront, on completion or by milestone stage. While waiting, the CSV omits fixed-fee BHD project values and Finance takes them from the project screen (R16.9). This falls short of intent line 23.
+- **D30. Approved overtime across a transfer. Open (Management).** "Ahmed has approved overtime in Design and transfers to Video before working it. Can he still work and claim that approved overtime, or is it cancelled so Video must submit a new request?" While open, R15.4 applies; keep or remove it once answered. The resolution also assumed an R16 overtime export hold, which does not exist: R16.8 exports these entries like any approved entry.
 
 ### 9.3 Assumptions made
 
