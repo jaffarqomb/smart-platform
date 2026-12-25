@@ -50,7 +50,6 @@ The intent (Q numbers kept as in the intent) and this design's own open question
 | Q7 | Unapproved emergency or retroactive overtime (HR/Mgmt) | **INTERIM, while waiting:** requests are advance only (`work_date >= today()` in `Asia/Bahrain`, submitted before the work starts). A back-dated request is refused by validation. Excess or weekend hours logged without an `overtime_request_id` are still accepted as ordinary time entries and count toward the 75% warning; they are not classified as approved overtime. | Request validation (R11.2) | Recording emergency work as overtime |
 | Q8 | Do rejected overtime hours still count to project hours and cost? (Mgmt/Finance) | **INTERIM:** rejected overtime hours remain logged time. They count toward the 75% warning (logged hours count from the moment they are logged) and they are excluded from the overtime export. Setting `count_rejected_overtime_toward_budget` is provided and defaults to on. | Budget usage rule (R9) | Project hour totals, budget warning |
 | Q29 | Rolled-over retainer hours: is the 75% warning based on the month alone or on the total including roll-over? (Mgmt/AM) | **INTERIM, while waiting:** each retainer period's warning uses that month's effective hour budget (R5.5). Setting `retainer_warning_basis`, labelled on screen as interim, with values `month_only` or `total_with_rollover`; default `total_with_rollover`. | Effective hour budget (R5.5) | Retainer warnings in the pilot |
-| Q30 | Are people paid for real or rounded hours, and can rounding alone create overtime? (HR/Mgmt) | **INTERIM:** both real minutes and rounded hours are stored, and Finalise is off (R16.12). No pay rule is assumed. | Export (R16) | The first real Finalise |
 | D29 | Fixed-fee billing schedule: upfront, on completion or by milestone (Finance/Mgmt) | **INTERIM, while waiting:** fixed-fee BHD project values are held and left out of the monthly CSV. Finance takes them from the project screen for invoicing (R16.9). | Export rule (R16) | Fixed-fee values in the export |
 | Q9–Q12, Q1 | Rates, TOIL, bonuses, allowances, overhead, pay rates | **Not in the pilot.** No pay-rate, rate-card, overtime-cost, TOIL or allowance table exists. See R20. | Phase 2 | Phase 2 margin, TOIL, financial summaries |
 | Q18 | Completion percentage | **Not in the pilot.** No completion percentage is shown or stored. Hours are compared with the budget only. | Phase 2 | Hours against progress |
@@ -225,7 +224,7 @@ Requirements:
   - **Editing a pending adjustment**: `minutes_worked`, `hours` (R10.10) and `note` only.
 - R8.3 A logged entry counts toward the 75% warning immediately, before approval. A `voided` entry counts toward nothing.
 - R8.4 Creatives can log ordinary entries only to tasks assigned directly to them, or to their department's tasks (`task.department_id === user.department_id`), on projects they work on (D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them. Management does not log time (D22). The rule is checked when an entry is created and when its `task_id` changes; keeping the same task on a pending edit or resubmission is not re-checked, so a transfer does not strand an open entry. Void & Replace has its own rule (R10.12), as does approved overtime after a transfer (R15.4).
-- R8.5 On an ordinary entry the platform works out `hours` from `minutes_worked`, in 15-minute steps (0.25 h), always rounded up: 25 minutes is 0.50 h (D3). The person never enters `hours`. Budgets, percentages and warnings use `hours`; `minutes_worked` is kept so that either answer to Q30 can be applied. Adjustments are the one exception: their `hours` are entered, not worked out, because rounding depends on the whole entry and not on the change. For example, correcting 25 minutes to 20 changes the minutes by -5 and the hours by 0, since both round to 0.50 h. The form suggests the figure and the approver checks it (R10.9).
+- R8.5 On an ordinary entry the platform works out `hours` from `minutes_worked`, in 15-minute steps (0.25 h), always rounded up: 25 minutes is 0.50 h (D3). The person never enters `hours`. Budgets, percentages and warnings use `hours`; payroll uses `minutes_worked` (Q30, R16.12). Adjustments are the one exception: their `hours` are entered, not worked out, because rounding depends on the whole entry and not on the change. For example, correcting 25 minutes to 20 changes the minutes by -5 and the hours by 0, since both round to 0.50 h. The form suggests the figure and the approver checks it (R10.9).
 - R8.6 Time is combined per person, per task, per day (D3). A person has at most one ordinary, non-voided entry for the same task, `work_date` and `overtime_request_id` (no request counts as one value, so regular and overtime-linked time stay separate). Adjustments are exempt. More work on the same task and day goes into the existing entry: edit it while `pending`, resubmit it if `returned`, ask the approver to return it if `approved`, or add an adjustment once exported. The rule is checked on creation, on a pending edit that changes the task or date, on resubmission that changes the date, and on Void & Replace, inside a transaction that locks the logger's user row. If a Void & Replace target already has an entry for that day, it is refused: the logger adds the time to that entry and cancels the returned one.
 
 Acceptance criteria:
@@ -444,7 +443,7 @@ Requirements:
 
 - R15.1 An overtime request can have time entries linked to it, each entry with a work date and hours.
 - R15.2 The linked entry's project must match the request's project (application rule).
-- R15.3 An entry is linked to at most one request, and the request's approved hours cap the linked hours (**INTERIM**, D19).
+- R15.3 An entry is linked to at most one request, and the request's approved hours cap the linked time (**INTERIM**, D19). The cap compares `minutes_worked`, because rounding never creates overtime (Q30).
 - R15.4 **INTERIM (D30):** an employee who transfers can still log against their own approved request from the old department. The entry is accepted when its task is on the request's project (R15.2), belongs to the request's department (`task.department_id === overtime_request.department_id`) and is not `done`. This is exempt from R8.4's current-department rule, at creation and on a pending edit. The entry copies `department_id` from the request, so the old department's Team Lead approves it. All other date, cap and refusal rules still apply.
 - R15.5 Management's review list shows entries where `time_entry.user.department_id !== overtime_request.department_id`. It is worked out when the list is read; there is no flag column.
 
@@ -476,7 +475,7 @@ Requirements:
   - A scope change's `amount_bhd` is exported from its own row only. Billing it does not add to the period's `value_bhd`.
 - R16.9 **INTERIM (D29):** `budget_periods.export_batch_id` and `scope_changes.export_batch_id` exist. While the fixed-fee billing timing is open, `fixed_fee` `budget_periods` remain unstamped (`export_batch_id = NULL`) and their BHD project values are left out of the CSV. Once a `budget_period` or `scope_change` is stamped (`export_batch_id IS NOT NULL`), it cannot be deleted and its billing facts are permanently locked: `value_bhd` on a period; `amount_bhd`, `status`, `decided_at` and `client_approved_at` on a scope change. `base_hours` and the roll-over settings on a period stay editable. Leaving fixed-fee values out is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
 - R16.10 A finalised file is downloaded by batch, from `/exports/batches/{exportBatch}/download`. It streams `frozen_csv` as stored and never re-reads users, departments, projects or time entries, so later approvals and renames do not alter it.
-- R16.12 **INTERIM (Q30):** Finalise & Export Month is refused while the configuration value `exports.finalise_enabled` is off, which is the default. It is turned on only after HR/Management answers Q30 and the export uses the confirmed figure. Until then the draft preview works and shows both real time and recorded hours, labelled as such.
+- R16.12 People are paid for real time (confirmed by HR/Management, as reported by the project owner on 2026-12-25, Q30). In the export, every hours figure is the total of `minutes_worked`, in whole minutes so that nothing is rounded again. The rounded `hours` are used only for project budgets, percentages and warnings, and do not appear in the file. This applies to the draft preview and to Finalise.
 
 Acceptance criteria:
 
@@ -489,10 +488,10 @@ Acceptance criteria:
 - `it('excludes any pay-rate, cost or margin column')`.
 - `it('records each finalisation with requester, period end and row count')`.
 - `it('leaves rows unlocked after a draft preview')`.
-- `it('refuses to finalise while the pay basis is unconfirmed')`: no batch is created and no row is stamped; the draft preview still downloads.
+- `it('exports real minutes and never the rounded hours')`: 8 real hours across six tasks (455 minutes and five of 5 minutes) are recorded as 9.00 h and exported as 480 minutes, in both the draft preview and the finalised file.
 - `it('exports nothing twice when Finalise is clicked twice')`.
 - `it('includes a late-approved prior-month entry in the next batch')`.
-- `it('holds overtime-linked entries and overtime requests out of the export')`: Ahmed has 160.00h of approved ordinary entries on one project, and an approved 10.00h `overtime_request` with 6.00h of approved linked entries. Finalise stamps the 160.00h, writes one row for Ahmed with 160.00 regular hours, no overtime column and the metadata line above the headers, and leaves the 6.00h entries and the request with `export_batch_id === null`.
+- `it('holds overtime-linked entries and overtime requests out of the export')`: Ahmed has 160.00h of approved ordinary entries on one project, and an approved 10.00h `overtime_request` with 6.00h of approved linked entries. All were worked in full 15-minute steps. Finalise stamps the 160.00h, writes one row for Ahmed with 9600 regular minutes, no overtime column and the metadata line above the headers, and leaves the 6.00h entries and the request with `export_batch_id === null`.
 - `it('re-downloads a finalised file byte for byte')`: finalise April (`$batch`), then approve a late March entry and rename the employee and the project. `/exports/batches/{$batch->id}/download` returns the same bytes as the original export.
 - `it('refuses a batch download to a Team Lead')`: `GET /exports/batches/{$batch->id}/download` returns 403.
 - `it('refuses an export to Creatives, Team Leads, Account Managers and Freelancers')`.
@@ -1026,7 +1025,6 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 | Q19 (Phase 2 part) | Retainer revenue assignment | Finance/Mgmt | Monthly BHD value optional (D8) | Phase 2 margin |
 | Q20, Q21, Q22, Q23 | Freelancer cost, buffer, valuation, metric target | Finance/Mgmt | Not in pilot | Phase 2 and metric 1 |
 | Q29 | Retainer warning basis with roll-over | Mgmt/AM | Setting `retainer_warning_basis`, default total with roll-over (section 1) | Retainer warnings |
-| Q30 | Paying real or rounded hours; overtime created only by rounding | HR/Mgmt | Both figures stored; Finalise off (R16.12) | First real Finalise |
 
 ### 9.2 Design questions (D) that the intent does not answer
 
@@ -1036,7 +1034,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; a returned entry is resubmitted or voided and replaced. Exported entries are immutable and are corrected by adjustments, created by the logger or their approver and never approved by their creator (R10.6, R10.9 to R10.13).
   - **Open (waiting on HR/Management):** the fallback for a cross-project retroactive overtime correction, where an overtime-linked entry was logged against the wrong project. Until answered, Void & Replace refuses another project (R10.12).
 - **D3. Hour granularity. Resolved (2026-12-25)** by the project owner. Time is recorded in 15-minute steps (0.25 h). Each person's time is combined per task per day, then always rounded up to the next 15 minutes, so that small work stays visible in project budgets (R8.5, R8.6).
-  - **Open (waiting on HR/Management, Q30):** "Staff record their time in steps of 15 minutes. If a job takes less than that, we round up to the next 15 minutes. For example, someone who works exactly 8 hours, including five 5-minute jobs for different clients, could have 9 hours on their timesheet. Should we pay this person for the 8 hours worked or the 9 hours recorded? Our policy says work beyond 8 hours a day is overtime. If the extra hour comes only from rounding, should it count as overtime?" This does not block the time log, because real minutes are stored too (R8.1). It blocks the first real Finalise (R16.12).
+  - **Q30. Resolved,** confirmed by HR/Management, as reported by the project owner on 2026-12-25. People are paid for the real time worked, not the rounded hours, and an extra hour that comes only from rounding never counts as overtime (R16.12).
 - **D4. Creative task scope. Resolved (2026-12-25).** Creatives log only to tasks assigned to them or their department (R8.4). A department task takes only that department's people; help across departments gets its own task (R7.5). A transfer unassigns incomplete tasks (R7.6). Void & Replace keeps the original department (R10.12). New entries get a Sunday grace window: on Sunday (`Asia/Bahrain`) they may be dated in the week that just ended; Monday to Saturday, only in the current week up to today (R8.2). HR is to be informed.
 - **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
 - **D6. People in more than one department.** Interim: one department per person.
@@ -1116,9 +1114,9 @@ Approved by the project owner on 2026-12-25. These settle the matching D items i
 | D28 | Audit records are kept indefinitely. |
 | D32, D33 | As described in 9.2 (next retainer month; full-time status). |
 
-D8, D16, D17, D18, D23, D27 and D31 are recorded as resolved in 9.2. For Q30, real minutes are stored alongside rounded hours (R8.1, R8.5).
+D8, D16, D17, D18, D23, D27 and D31 are recorded as resolved in 9.2. Q30 is resolved under D3: real minutes are stored alongside rounded hours, and pay uses the real minutes.
 
-**For HR, Management or Finance.** Nothing here is answered by this design: Q2, Q4, Q5, Q7, Q8, Q29, Q30, D2 (open part), D19, D29 and D30. Each has an interim behaviour, so none of them stops the build. Q30 stops the first real Finalise.
+**For HR, Management or Finance.** Nothing here is answered by this design: Q2, Q4, Q5, Q7, Q8, Q29, D2 (open part), D19, D29 and D30. Each has an interim behaviour, so none of them stops the build.
 
 ---
 
@@ -1137,7 +1135,7 @@ Each step is one feature, built with `/feature` on its own branch from `main`. T
 | 7 | 75% hour-budget warning | R9 | 6 | — |
 | 8 | Weekly approval, returns, Void & Replace | R10 except adjustments | 6 | — |
 | 9 | Overtime requests, endorsement, decision, linking | R11 to R15 | 8 | — |
-| 10 | Monthly export, then adjustments to exported entries | R16, R10.9 to R10.13 | 5, 8, 9 | Q30 before Finalise is turned on (R16.12) |
+| 10 | Monthly export, then adjustments to exported entries | R16, R10.9 to R10.13 | 5, 8, 9 | — |
 | 11 | Workload view and role home screens | R19, R21 | 7, 9, 10 | — |
 
 R20 (nothing from Phase 2 in the schema) is checked in every step.

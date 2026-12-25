@@ -101,7 +101,7 @@ Hours are logged daily and approved weekly:
 - Finance/HR sees hours only once they are approved, for month-end.
 - This covers regular hours. Overtime follows its own [approval route](#overtime-approval-route).
 - **Sunday grace window.** On Sunday (00:00:00 to 23:59:59 Bahrain time), a new entry can be dated anywhere in the Sunday to Saturday week that just ended, or that Sunday itself, so Saturday work can still be logged and is reviewed with its own week. From Monday to Saturday, a new entry can be dated only within the current week, up to today. We will inform HR of this rule.
-- **15-minute steps.** Time is recorded in 15-minute steps. Each person's time is combined per task per day, then always rounded up, so that small work stays visible. The real minutes are kept as well (project owner, 2026-12-25). Whether people are paid for real or rounded hours is open (Q30).
+- **15-minute steps.** Time is recorded in 15-minute steps. Each person's time is combined per task per day, then always rounded up, so that small work stays visible. The real minutes are kept as well (project owner, 2026-12-25). People are paid for the real time worked. Rounded hours are used only for project budgets and warnings, and an extra hour that comes only from rounding never counts as overtime (confirmed by HR/Management, as reported by the project owner on 2026-12-25).
 
 ### Monthly export for Finance
 
@@ -239,7 +239,7 @@ Question numbers are kept stable. Closed so far:
 - **Q24** (pilot scope): see [Phases](#phases).
 - **Q25** (overload alerts): see [Teams](#teams).
 - **Q26** (monthly export): see [Monthly export for Finance](#monthly-export-for-finance).
-- **Q28** (approval of regular hours): see [Time logging and approval of regular hours](#time-logging-and-approval-of-regular-hours).
+- **Q28** (approval of regular hours) and **Q30** (pay for real or rounded time): see [Time logging and approval of regular hours](#time-logging-and-approval-of-regular-hours).
 
 Q19 is settled for the pilot (see [Monthly retainers](#monthly-retainers)); only its Phase 2 part remains below.
 
@@ -256,7 +256,6 @@ Q19 is settled for the pilot (see [Monthly retainers](#monthly-retainers)); only
 | Q9 | When is overtime paid and when is it given as TOIL, and who chooses? | Current habit: depends on the situation | HR / Management | Phase 2: TOIL conversion, export |
 | Q10 | How is TOIL earned, does it expire, who approves using it, and how does it affect project margin? | Not discussed | HR / Finance | Phase 2: TOIL balances, margin |
 | Q11 | What are the rules for bonuses, commissions, allowances and leave pay, and who enters and approves each? Finance/HR has view and export access only. | Stated: occasional bonuses and commissions; allowances and leave pay are contract items | HR / Management | Phase 2: staff records, export |
-| Q30 | Time is rounded up to 15-minute steps, so someone who works exactly 8 hours could have 9 on their timesheet. Are they paid for the hours worked or recorded, and can an extra hour that comes only from rounding count as overtime? | Not discussed | HR / Management | Finalising the first monthly export |
 
 ### Money
 
