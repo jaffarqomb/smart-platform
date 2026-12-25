@@ -3,7 +3,7 @@
 namespace App\Filament\Resources\Departments\Pages;
 
 use App\Actions\Departments\SaveDepartment;
-use App\Filament\Concerns\ReportsValidationOnForm;
+use App\Concerns\ReportsValidationOnForm;
 use App\Filament\Resources\Departments\DepartmentResource;
 use App\Models\User;
 use Filament\Resources\Pages\EditRecord;

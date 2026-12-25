@@ -11,4 +11,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('dashboard');
 });
 
+Route::middleware(['auth', 'verified', RequireManagementTwoFactor::class])->group(function () {
+    Route::livewire('projects', 'pages::projects.index')->name('projects.index');
+    Route::livewire('projects/create', 'pages::projects.create')->name('projects.create');
+    Route::livewire('projects/{project}', 'pages::projects.show')->name('projects.show');
+});
+
 require __DIR__.'/settings.php';
