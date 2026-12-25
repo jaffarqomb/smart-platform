@@ -32,6 +32,17 @@ class Department extends Model
     }
 
     /**
+     * Locks every department, in one order, before a save that reads who leads or belongs to them. Both user and
+     * department saves take this lock first, so they run one at a time and neither acts on a stale lead.
+     *
+     * shortcut: locks the whole table, fine for a few departments edited by Management; lock single rows if that changes.
+     */
+    public static function lockAll(): void
+    {
+        static::query()->orderBy('id')->lockForUpdate()->pluck('id');
+    }
+
+    /**
      * The creative roster. The Team Lead has the team_lead role, so is never counted (R3.5).
      *
      * @return HasMany<User, $this>

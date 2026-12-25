@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Models\AuditEvent;
 use App\Models\Department;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Gate;
 
 beforeEach(function () {
@@ -78,13 +79,11 @@ it('refuses to update or delete an audit record on the model', function () {
         ->and(AuditEvent::query()->whereKey($event->id)->value('event_type'))->toBe('user_created');
 });
 
-it('keeps the actor name in the record when the actor deletes their account', function () {
+it('refuses to delete a user who has audit records, and keeps the actor link', function () {
     $actor = User::factory()->create(['name' => 'Layla Kareem', 'role' => UserRole::Management]);
     AuditEvent::record($actor, 'user_created', User::class, 1, []);
 
-    $actor->delete();
+    expect(fn () => $actor->delete())->toThrow(QueryException::class);
 
-    $event = AuditEvent::query()->sole();
-    expect($event)->actor_user_id->toBeNull()
-        ->and($event->details['actor_name'])->toBe('Layla Kareem');
+    expect(AuditEvent::query()->sole()->actor_user_id)->toBe($actor->id);
 });

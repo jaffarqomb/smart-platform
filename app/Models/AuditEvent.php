@@ -14,7 +14,7 @@ use LogicException;
  *
  * Enforced through Eloquent: instance save and delete (model events), and the query builder's bulk update,
  * delete, forceDelete, upsert, touch, increment, decrement and truncate (AuditEventBuilder). Raw DB::table()
- * access is outside this guard, and so is the null-on-delete of actor_user_id at the database level.
+ * access is outside this guard. The database refuses to delete a user who has audit records.
  *
  * @property int $id
  * @property int|null $actor_user_id

@@ -28,7 +28,7 @@ class SaveUser
         $data = $this->validatedAssignment($input, null);
 
         return DB::transaction(function () use ($data, $actor): User {
-            $this->lockDepartment($data['department_id']);
+            Department::lockAll();
             $this->ensureTeamLeadIsUniqueInDepartment($data, null);
 
             $user = new User;
@@ -63,7 +63,9 @@ class SaveUser
         $data = $this->validatedAssignment($input, $user);
 
         return DB::transaction(function () use ($user, $data, $actor): User {
-            $this->lockDepartment($data['department_id']);
+            Department::lockAll();
+            // The page may have loaded this user before another admin's save: use the stored values.
+            $user->refresh();
             $this->ensureTeamLeadIsUniqueInDepartment($data, $user);
             $this->ensureAnotherManagementUserRemains($user, $data['role']);
 
@@ -131,16 +133,6 @@ class SaveUser
     }
 
     /**
-     * Takes the row lock before the uniqueness check, so two concurrent saves cannot both name a Team Lead.
-     */
-    private function lockDepartment(?int $departmentId): void
-    {
-        if ($departmentId !== null) {
-            Department::query()->whereKey($departmentId)->lockForUpdate()->first();
-        }
-    }
-
-    /**
      * @param  array{role: UserRole, department_id: int|null}  $data
      */
     private function ensureTeamLeadIsUniqueInDepartment(array $data, ?User $existing): void
@@ -169,7 +161,7 @@ class SaveUser
             return;
         }
 
-        $managementUserIds = User::query()->where('role', UserRole::Management)->lockForUpdate()->pluck('id');
+        $managementUserIds = User::query()->where('role', UserRole::Management)->orderBy('id')->lockForUpdate()->pluck('id');
 
         if ($managementUserIds->count() <= 1) {
             throw ValidationException::withMessages(['role' => 'At least one Management user must remain.']);
@@ -183,7 +175,7 @@ class SaveUser
      */
     private function releaseLeadIfIneligible(User $user, array $data, User $actor): void
     {
-        $department = $user->ledDepartment()->lockForUpdate()->first();
+        $department = $user->ledDepartment()->first();
 
         if ($department === null) {
             return;

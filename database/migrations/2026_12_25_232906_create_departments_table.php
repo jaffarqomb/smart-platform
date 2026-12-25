@@ -15,7 +15,7 @@ return new class extends Migration
             $table->id();
             $table->string('name')->unique();
             // Unique: one person leads at most one department (R3.1).
-            $table->foreignId('team_lead_user_id')->nullable()->unique()->constrained('users')->nullOnDelete();
+            $table->foreignId('team_lead_user_id')->nullable()->unique()->constrained('users')->restrictOnDelete();
             $table->timestamps();
         });
     }

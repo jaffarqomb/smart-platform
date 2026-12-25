@@ -52,6 +52,10 @@ class SaveDepartment
         $leadId = isset($validated['team_lead_user_id']) ? (int) $validated['team_lead_user_id'] : null;
 
         return DB::transaction(function () use ($department, $validated, $leadId, $actor): Department {
+            Department::lockAll();
+            // The page may have loaded this department before another admin's save: use the stored values.
+            $department->refresh();
+
             if ($leadId !== null) {
                 $this->ensureEligibleLead($department, $leadId);
             }
@@ -81,7 +85,7 @@ class SaveDepartment
      */
     private function ensureEligibleLead(Department $department, int $leadId): void
     {
-        $lead = User::query()->whereKey($leadId)->lockForUpdate()->first();
+        $lead = User::query()->find($leadId);
 
         if ($lead?->role !== UserRole::TeamLead || $lead->department_id !== $department->id) {
             throw ValidationException::withMessages([

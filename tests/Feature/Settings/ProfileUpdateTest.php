@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use Livewire\Exceptions\ComponentNotFoundException;
 use Livewire\Livewire;
 
 test('profile page is displayed', function () {
@@ -78,33 +79,16 @@ test('email verification status is unchanged when email address is unchanged', f
     expect($user->refresh()->email_verified_at)->not->toBeNull();
 });
 
-test('user can delete their account', function () {
-    $user = User::factory()->create();
-
-    $this->actingAs($user);
-
-    $response = Livewire::test('pages::settings.delete-user-modal')
-        ->set('password', 'password')
-        ->call('deleteUser');
-
-    $response
-        ->assertHasNoErrors()
-        ->assertRedirect('/');
-
-    expect($user->fresh())->toBeNull();
-    expect(auth()->check())->toBeFalse();
+test('the profile page offers no account deletion', function () {
+    $this->actingAs(User::factory()->create())
+        ->get(route('profile.edit'))
+        ->assertOk()
+        ->assertDontSee('Delete account')
+        ->assertDontSee('delete-user');
 });
 
-test('correct password must be provided to delete account', function () {
-    $user = User::factory()->create();
+test('the account deletion components no longer exist', function (string $component) {
+    $this->actingAs(User::factory()->create());
 
-    $this->actingAs($user);
-
-    $response = Livewire::test('pages::settings.delete-user-modal')
-        ->set('password', 'wrong-password')
-        ->call('deleteUser');
-
-    $response->assertHasErrors(['password']);
-
-    expect($user->fresh())->not->toBeNull();
-});
+    expect(fn () => Livewire::test($component))->toThrow(ComponentNotFoundException::class);
+})->with(['pages::settings.delete-user-form', 'pages::settings.delete-user-modal']);
