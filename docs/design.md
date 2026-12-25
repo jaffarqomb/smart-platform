@@ -203,6 +203,8 @@ Requirements:
   - **Resubmitting a returned ordinary entry** (same record, `returned` to `pending`): `task_id` cannot change; hours (R8) and note can. `work_date` may stay or move within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
   - **Void & Replace** (`replaces_time_entry_id` set): `work_date` is within the voided entry's original week and `<= today()` (R10.12).
   - **Adjustment** (`adjusts_time_entry_id` set): exempt from the current week; `adjustment.work_date === parent.work_date`.
+  - **Editing a pending ordinary entry** (`pending` to `pending`): `hours`, `note`, the assigned `task_id` (R8.4, R15.2) and `work_date` can change. `work_date` stays within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
+  - **Editing a pending adjustment**: `hours` (R10.10) and `note` only.
 - R8.3 A logged entry counts toward the 75% warning immediately, before approval. A `voided` entry counts toward nothing.
 - R8.4 Creatives log to tasks assigned to them or to their department (Gap, D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them.
 - R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
@@ -262,10 +264,26 @@ Requirements:
 - R10.7 Finance/HR cannot edit any entry (intent).
 - R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
 - R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment (the parent has `adjusts_time_entry_id` null). The original logger or their approver may create it. Its hours are not zero (`hours != 0`).
-- R10.10 An adjustment is saved, or resubmitted after a return, inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`. Voided and rejected adjustments are not counted.
+- R10.10 An adjustment is saved, edited, resubmitted, returned or voided inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`, where the sum leaves out the row being changed and `new_adjustment.hours` is what that row will count after the change (0 if it is returned or voided). A change that would break this is refused. Voided adjustments are not counted.
 - R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated (R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
 - R10.12 Void & Replace applies to a returned ordinary entry logged to the wrong task. The logger runs it in one transaction with `lockForUpdate()` on the returned entry. The old entry becomes `voided`, which is final: it is excluded from budget totals, 75% warnings, edits, resubmission, approval and export. A new ordinary `pending` entry is created with `replaces_time_entry_id` pointing to it, with the corrected task, hours and note (R8.2). R15.2 applies to the new entry.
 - R10.13 Nobody may approve an adjustment they created (`approved_by_user_id !== created_by_user_id`), whoever's entry it adjusts. If the logger created it, their normal approver approves (R10.2 to R10.4). If a Team Lead or Account Manager created it, Management approves. If a Management user created it, a different Management user approves.
+- R10.14 A time entry changes status only as listed below. Every other transition is refused. The owner is the logger (`user_id`) of an ordinary entry and the creator (`created_by_user_id`) of an adjustment. The approver is set by R10.2 to R10.5 and R10.13. Stamped means `export_batch_id` is set.
+
+  | From | To | Who and condition |
+  |---|---|---|
+  | (new) | `pending` | Logger (ordinary entry, including a Void & Replace replacement); logger or their approver (adjustment) |
+  | `pending` | `pending` | Owner edit (R8.2) |
+  | `pending` | `voided` | Owner cancel |
+  | `pending` | `approved` | Approver |
+  | `pending` | `returned` | Approver, with a reason |
+  | `returned` | `pending` | Owner resubmits (R8.2) |
+  | `returned` | `voided` | Owner: Void & Replace (ordinary entry, R10.12) or Void/Cancel |
+  | `approved`, not stamped | `returned` | Approver, with a reason |
+  | `approved`, stamped | none | Terminal |
+  | `voided` | none | Terminal |
+
+- R10.15 Optimistic locking. Every entry starts at `version = 1`, and every edit or transition increments it. The review UI captures `version` when it loads the entry (a `#[Locked]` Livewire property). Approve and return update the row only where `version` still matches. If it changed (for example, the owner edited `hours`, `task_id`, `work_date` or `note` while it was `pending`), the action is refused, the entry is left as it is, and the approver is asked to review it again.
 
 Acceptance criteria:
 
@@ -285,6 +303,15 @@ Acceptance criteria:
 - `it('includes pending adjustments in the net-hours check')`: Given an exported 5.00h entry, two pending negative adjustments are summed: a net of 0.00h is accepted and a total of -5.25h is refused.
 - `it('refuses a Team Lead approving an adjustment they created')`: Given a Team Lead's adjustment on Ahmed's entry, the Team Lead is refused and Management can approve it.
 - `it('shows Finance/HR no entry that is not approved')`.
+- `it('refuses a disallowed status transition')`, with a Pest dataset (R10.14). Each case is refused and leaves the row unchanged:
+  - `voided` to `pending`, `approved` or `returned`
+  - `approved` (stamped) to `returned`, `pending` or `voided`
+  - `approved` (not stamped) to `voided` or `pending`
+  - `returned` to `approved`
+  - `pending` to `approved` by the entry's logger
+  - `pending` to `approved` on an adjustment by its creator
+- `it('refuses an approval when the entry changed after the approver loaded it')`: load the review component on a `pending` 6h entry (`version = 1`), update the entry to 9h (`version = 2`), then call approve. The approval is refused and the entry stays `pending` at 9h.
+- `it('refuses a change that would take the net below zero')`: Given an exported 5.00h entry with pending adjustments of +3.00h and -7.00h, cancelling or returning the +3.00h one is refused.
 
 ### R11. Overtime requests
 
@@ -632,12 +659,13 @@ erDiagram
         bigint overtime_request_id FK "nullable"
         bigint adjusts_time_entry_id FK "nullable, set on adjustments only"
         bigint replaces_time_entry_id FK,UK "nullable, unique, set on replacements only"
-        bigint created_by_user_id FK "nullable, required on adjustments"
+        bigint created_by_user_id FK "not null: logger, or adjustment creator"
         bigint export_batch_id FK "nullable"
         date work_date
         decimal hours "4,2"
         string note "nullable"
         string status "pending, approved, returned, voided"
+        integer version "unsigned, default 1, +1 per edit or transition"
         bigint approved_by_user_id FK "nullable"
         timestamp approved_at "nullable"
         string return_reason "nullable"
@@ -700,7 +728,8 @@ Constraints the diagram does not show (enforced in the application and tested):
 - `time_entries.hours` > 0 for ordinary entries and != 0 for adjustments, within the hour granularity (D3).
 - `adjusts_time_entry_id` points only to an ordinary entry, and the net of an entry and its adjustments is never below zero (R10.9, R10.10).
 - `replaces_time_entry_id` is unique and points to a `voided` entry. There is no reverse column.
-- `created_by_user_id` is set on every adjustment, so R10.13 can be enforced.
+- `created_by_user_id` is `NOT NULL` on every time entry: the logger on an ordinary entry, the creator on an adjustment (R10.13).
+- `version` is `unsignedInteger`, default 1, and is incremented on every edit or transition (R10.15).
 - A row with an `export_batch_id` is never changed (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
 - `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
@@ -751,7 +780,7 @@ Legend: **A** = all records; **O** = own records (the actor's project, the actor
 Notes on the matrix:
 
 - Management is the only role with **A** on overtime decisions and scope change decisions.
-- "Approved only" for Finance/HR means no row in any Finance screen or export can be pending, returned, voided, rejected or held (R10.8, R14.4, R16.3).
+- "Approved only" for Finance/HR means no Finance screen or export can show a time entry that is pending, returned or voided, or an overtime request that is pending, rejected or held (R10.8, R14.4, R16.3).
 - Management logging time (D22) is open; the matrix allows it only if the user also holds a logging role, which the one-role rule (D9) forbids. The Management row is therefore "Gap".
 - A Team Lead who is also a Creative is not in scope (one role per user, D9).
 
@@ -780,7 +809,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 
 Isolation boundaries by role:
 
-- Finance/HR is isolated from every pending, returned, voided, rejected or held row, and from every task and draft discussion (intent, Finance row "must not see").
+- Finance/HR is isolated from every pending, returned or voided time entry, every pending, rejected or held overtime request, and from every task and draft discussion (intent, Finance row "must not see").
 - Team Leads are isolated to their department's people and tasks, and see project-level consumption only as a rounded percentage.
 - Creatives are isolated from colleagues' individual hours and overtime, the 75% warning, and every BHD figure.
 - Freelancers are isolated to their own tasks and their own entries, with no project totals.
@@ -836,7 +865,8 @@ All routes use the existing `auth` and `verified` middleware. Each route is also
 Each action authorizes via policy before mutating state and validates input. No action returns a restricted figure to a role that may not see it.
 
 - `LogTimeEntry`: save a time entry (task, work date, hours, note). Authorized by TimeEntryPolicy::create. Returns the new hours and whether a warning was raised.
-- `ApproveTimeEntry`, `ReturnTimeEntry`: per entry, by the approver (R10). Return requires a reason.
+- `ApproveTimeEntry`, `ReturnTimeEntry`: per entry, by the approver (R10). Both take the `version` the review screen loaded (R10.15). Return requires a reason.
+- `UpdateTimeEntry`, `CancelTimeEntry`: the owner, on a `pending` entry (R8.2, R10.14); `CancelTimeEntry` also covers Void/Cancel on a `returned` entry.
 - `ResubmitTimeEntry`, `VoidAndReplaceTimeEntry`: the logger, on a returned entry (R8.2, R10.12).
 - `CreateAdjustment`: the logger or their approver (R10.9, R10.10).
 - `RaiseOvertimeRequest`: creates a request (R11). Sets after-the-fact automatically from the work date.
