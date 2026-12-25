@@ -144,7 +144,7 @@ Requirements:
 - R5.2 A period holds the base hour budget and, for a fixed-fee project, the BHD value. For a retainer, a monthly BHD value is recorded only if the Account Manager enters one (Gap, D8).
 - R5.3 For a retainer, the Account Manager chooses what happens to unused hours: expire at month-end (default) or roll over, with an optional cap in hours or an optional expiry date.
 - R5.4 Going over a period's hours requires a scope change (R6).
-- R5.5 A budget period's **effective hour budget** is `base_hours` + rolled-over hours carried into the period + the hours of billed scope changes assigned to it. Rolled-over hours are zero for a fixed-fee project and for a retainer whose unused hours expire. It is computed, not stored, and it is the only total used for percentages and the 75% warning. While Q29 is open, the setting `retainer_warning_basis = month_only` leaves the rolled-over hours out; the default `total_with_rollover` includes them.
+- R5.5 A budget period's **effective hour budget** is `base_hours` + rolled-over hours carried into the period + the hours of billed scope changes assigned to it. Rolled-over hours are zero for a fixed-fee project and for a retainer whose unused hours expire. It is computed, not stored. Every requirement uses this one effective hour budget for percentages and the 75% warning. Its formula is chosen by the setting `retainer_warning_basis`, labelled on screen as interim while Q29 is open: `total_with_rollover` (default) is the sum above; `month_only`, if Management chooses it, leaves the rolled-over hours out.
 
 Acceptance criteria:
 
@@ -210,7 +210,9 @@ Requirements:
 
 - R8.1 Each time entry is for one task, one work date, and one number of hours. An ordinary entry has `hours > 0`; only an adjustment entry (R10.9) may be negative.
 - R8.2 Entries are logged daily. Weeks run Sunday through Saturday in `Asia/Bahrain` (D1, D12). The `work_date` window depends on where the entry is in its life:
-  - **New ordinary entry** (`adjusts_time_entry_id` and `replaces_time_entry_id` both null): `current_week_start <= work_date <= today()`.
+  - **New ordinary entry** (`adjusts_time_entry_id` and `replaces_time_entry_id` both null), with all dates in `Asia/Bahrain`, `current_week_start` the Sunday that opens today's week and `previous_week_start = current_week_start - 7 days`:
+    - On Sunday (`00:00:00` to `23:59:59`): `previous_week_start <= work_date <= today()`. A Saturday or other prior-week entry belongs to the week of its `work_date` and joins that completed week's review.
+    - Monday to Saturday: `current_week_start <= work_date <= today()`.
   - **Resubmitting a returned ordinary entry** (same record, `returned` to `pending`): `task_id` cannot change; hours (R8) and note can. `work_date` may stay or move within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
   - **Void & Replace** (`replaces_time_entry_id` set): `work_date` is within the voided entry's original week and `<= today()` (R10.12).
   - **Adjustment** (`adjusts_time_entry_id` set): exempt from the current week; `adjustment.work_date === parent.work_date`.
@@ -229,6 +231,9 @@ Acceptance criteria:
 - `it('dates a new entry by the Bahrain day and week')`: Given `$this->travelTo('2026-12-26 22:00:00 UTC')`, when a Creative opens the time log, then the default `work_date` is Sunday `2026-12-27` and it belongs to the Sunday to Saturday approval week that starts that day. That instant is Saturday 22:00 UTC and Sunday 01:00 in Bahrain. Run it once under `UTC` first: it should fail, which shows it tests the timezone and not date arithmetic.
 - `it('refuses a future work date on a new ordinary entry')`: on a Sunday, logging the coming Thursday is refused.
 - `it('refuses a new ordinary entry outside the current week')`: in April, logging 18 March is refused.
+- `it('accepts Saturday work logged on Sunday')`: frozen at `2026-12-27 23:30:00 Asia/Bahrain`, logging `work_date = '2026-12-26'` is accepted and belongs to the 20 to 26 December week.
+- `it('refuses last Saturday from Monday')`: frozen at `2026-12-28 00:05:00 Asia/Bahrain`, logging `work_date = '2026-12-26'` is refused.
+- `it('refuses the Saturday two weeks back on Sunday')`: frozen at `2026-12-27 12:00:00 Asia/Bahrain`, logging `work_date = '2026-12-19'` is refused.
 - `it('limits resubmission of a returned entry to its original week')`: Given an entry for Thursday 2026-12-24, returned on Sunday 2026-12-27, resubmitting with 2026-12-24 or 2026-12-23 is accepted; 2026-12-16 and 2026-12-28 are refused.
 - `it('refuses a task change on resubmission')`.
 - `it('voids and replaces a returned entry logged to the wrong task')`: Given that returned entry, Void & Replace marks the old row `voided`, removes its hours from budget and 75% totals, and creates a `pending` row on the correct task for 2026-12-24 with `replaces_time_entry_id` set.
@@ -1015,7 +1020,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; a returned entry is resubmitted or voided and replaced. Exported entries are immutable and are corrected by adjustments, created by the logger or their approver and never approved by their creator (R10.6, R10.9 to R10.13).
   - **Open (waiting on HR/Management):** the fallback for a cross-project retroactive overtime correction, where an overtime-linked entry was logged against the wrong project. Until answered, Void & Replace refuses another project (R10.12).
 - **D3. Hour granularity.** Interim default 0.25 hours (R8.5). Needed: the real granularity or whether minutes are used. **Blocks build** of the time log input.
-- **D4. Creative task scope. Resolved (2026-12-25).** Creatives log only to tasks assigned to them or their department (R8.4). A department task takes only that department's people; help across departments gets its own task (R7.5). A transfer unassigns incomplete tasks (R7.6). Void & Replace keeps the original department (R10.12).
+- **D4. Creative task scope. Resolved (2026-12-25).** Creatives log only to tasks assigned to them or their department (R8.4). A department task takes only that department's people; help across departments gets its own task (R7.5). A transfer unassigns incomplete tasks (R7.6). Void & Replace keeps the original department (R10.12). New entries get a Sunday grace window: on Sunday (`Asia/Bahrain`) they may be dated in the week that just ended; Monday to Saturday, only in the current week up to today (R8.2). HR is to be informed.
 - **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
 - **D6. People in more than one department.** Interim: one department per person.
 - **D7. Freelancer department.** Interim: no department. Needed: whether freelancers belong to a department for any reason (intent silent).
@@ -1030,9 +1035,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D16. Login path.** Filament's own login and Fortify's login both exist. Needed: confirm the Fortify two-factor step is required in front of `/admin` (section 6).
 - **D17. Finance/HR overtime detail.** Interim: approved rows only, without reasons (R14.4). Needed: whether the reason is visible to Finance.
 - **D18. Account Manager visibility of overtime on their projects.** Intent does not say. Interim: none (R14.5).
-- **D19. Linked hours versus approved hours.** Interim: linked hours capped at approved hours, with the cap enforced in the application (R15.3). Needed: whether a cap is wanted or whether over-approval is only a warning.
-  - **Proposed, waiting on HR/Management (not in force):** "Approved overtime hours are the hours actually worked, logged and approved against an approved overtime request, up to the number of hours Management approved. The request itself is not a payable figure." Example: 10h approved and 6h worked exports 6h. If accepted, it changes R14.4 and R16.2 to R16.8.
-  - Not settled by the proposal: hours worked past the approved number are unapproved overtime. Under the Q7 interim they are accepted as ordinary entries, so once approved they would export as regular hours; HR/Management must confirm that. Until this is settled, linked entries and requests are held out of the export (R16.8).
+- **D19. Linked hours versus approved hours. Open (HR/Management).** Which figure is paid when worked and approved overtime hours differ, either way? Should linked hours be capped at the approved number or only warned about? How are unlinked hours past the approved number treated? Until answered, linked entries and overtime requests are held out of the export (R16.8).
 - **D20. Workload view for Account Managers.** Intent lists the view for Management and Team Leads only. Interim: not shown to Account Managers (R19).
 - **D21. Freelancer status updates.** Intent lists freelancers as viewing tasks and logging hours, not updating status. Interim: no status change for freelancers.
 - **D22. Management logging time.** Kept for the V1 pilot: Management users do not log time entries. The intent is silent on Management.

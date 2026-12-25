@@ -100,6 +100,7 @@ Hours are logged daily and approved weekly:
 - Logged hours count toward the 75% warning **as soon as they are logged**, so warnings are not delayed by weekly approval.
 - Finance/HR sees hours only once they are approved, for month-end.
 - This covers regular hours. Overtime follows its own [approval route](#overtime-approval-route).
+- **Sunday grace window.** On Sunday (00:00:00 to 23:59:59 Bahrain time), a new entry can be dated anywhere in the Sunday to Saturday week that just ended, or that Sunday itself, so Saturday work can still be logged and is reviewed with its own week. From Monday to Saturday, a new entry can be dated only within the current week, up to today. We will inform HR of this rule.
 
 ### Monthly export for Finance
 
