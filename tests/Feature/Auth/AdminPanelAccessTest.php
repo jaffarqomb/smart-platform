@@ -3,7 +3,10 @@
 use App\Models\User;
 
 it('lets only management into the admin panel', function (string $role, int $status) {
-    $user = User::factory()->create(['role' => $role]);
+    // Management needs confirmed two-factor before the panel (R1.5); the others are refused by role alone.
+    $user = $role === 'management'
+        ? User::factory()->withTwoFactor()->create(['role' => $role])
+        : User::factory()->create(['role' => $role]);
 
     $this->actingAs($user)->get('/admin')->assertStatus($status);
 })->with([
