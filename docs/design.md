@@ -46,10 +46,11 @@ The intent (Q numbers kept as in the intent) and this design's own open question
 | --- | --- | --- | --- | --- |
 | Q2 | Ramadan hours, eligibility, rate (HR/Mgmt) | **INTERIM:** the platform does not classify any hour as overtime automatically. Overtime exists only through approved requests (R11–R13). No Ramadan threshold exists. | An overtime classification setting, Phase 2 or a later pilot change | Overtime hours in Ramadan |
 | Q4 | Double counting across daily, weekly, weekend and holiday rules (HR/Mgmt) | **INTERIM:** each time entry carries at most one overtime request link. An entry is counted once, either as regular or as overtime, and is exported once with its work date. Overlap between rules is never computed. | The export category rule (R16) | Overtime hours, export totals |
-| Q5 | Eligibility of Team Leads, Account Managers and part-time creatives; who endorses a Team Lead (HR/Mgmt) | **INTERIM:** only full-time Creative Team members may request overtime. Team Leads and Account Managers cannot raise requests. Freelancers are excluded (confirmed policy). The eligible-role list is a configuration value, not code. | Eligibility setting (R11) | Overtime requests for Team Leads and Account Managers. Endorsement by a Team Lead for a Team Lead is "Management only", because no other endorser exists. |
-| Q7 | Emergency overtime worked without approval (HR/Mgmt) | **INTERIM:** a request raised after the work is recorded with status "held: after the fact". It is visible to Management only, is not auto-approved or auto-rejected, and is excluded from the export until Management decides. | Decision rule (R13) | Approval flow for emergency work |
+| Q5 | Eligibility of Team Leads, Account Managers and part-time creatives; who endorses a Team Lead (HR/Mgmt) | **INTERIM, while waiting:** only full-time Creative Team members can submit overtime requests (confirmed policy). Team Leads and Account Managers are blocked until HR/Management confirms their eligibility. Freelancers are excluded (confirmed policy). The eligible-role list is a configuration value, not code. | Eligibility setting (R11) | Overtime requests for Team Leads and Account Managers. Endorsement by a Team Lead for a Team Lead is "Management only", because no other endorser exists. |
+| Q7 | Unapproved emergency or retroactive overtime (HR/Mgmt) | **INTERIM, while waiting:** requests are advance only (`work_date >= today()` in `Asia/Bahrain`, submitted before the work starts). A back-dated request is refused by validation. Excess or weekend hours logged without an `overtime_request_id` are still accepted as ordinary time entries and count toward the 75% warning; they are not classified as approved overtime. | Request validation (R11.2) | Recording emergency work as overtime |
 | Q8 | Do rejected overtime hours still count to project hours and cost? (Mgmt/Finance) | **INTERIM:** rejected overtime hours remain logged time. They count toward the 75% warning (logged hours count from the moment they are logged) and they are excluded from the overtime export. Setting `count_rejected_overtime_toward_budget` is provided and defaults to on. | Budget usage rule (R9) | Project hour totals, budget warning |
-| Q29 | Rolled-over retainer hours: is the 75% warning based on the month alone or on the total including roll-over? (Mgmt/AM) | **INTERIM:** the warning uses the total available for the month (that month's budget plus rolled-over hours). Setting `retainer_warning_basis` with values `month_only` or `total_with_rollover`; default `total_with_rollover`. | Warning calculation (R9) | Retainer warnings in the pilot |
+| Q29 | Rolled-over retainer hours: is the 75% warning based on the month alone or on the total including roll-over? (Mgmt/AM) | **INTERIM, while waiting:** each retainer period's warning uses that month's effective hour budget (R5.5). Setting `retainer_warning_basis`, labelled on screen as interim, with values `month_only` or `total_with_rollover`; default `total_with_rollover`. | Effective hour budget (R5.5) | Retainer warnings in the pilot |
+| D29 | Fixed-fee billing schedule: upfront, on completion or by milestone (Finance/Mgmt) | **INTERIM, while waiting:** fixed-fee BHD project values are held and left out of the monthly CSV. Finance takes them from the project screen for invoicing (R16.9). | Export rule (R16) | Fixed-fee values in the export |
 | Q9–Q12, Q1 | Rates, TOIL, bonuses, allowances, overhead, pay rates | **Not in the pilot.** No pay-rate, rate-card, overtime-cost, TOIL or allowance table exists. See R20. | Phase 2 | Phase 2 margin, TOIL, financial summaries |
 | Q18 | Completion percentage | **Not in the pilot.** No completion percentage is shown or stored. Hours are compared with the budget only. | Phase 2 | Hours against progress |
 | Q19 (Phase 2 part) | Retainer revenue assignment | **Not in the pilot.** Retainer BHD values are stored per month (see D8). | Phase 2 margin | Margin |
@@ -143,14 +144,15 @@ Requirements:
 - R5.2 A period holds the base hour budget and, for a fixed-fee project, the BHD value. For a retainer, a monthly BHD value is recorded only if the Account Manager enters one (Gap, D8).
 - R5.3 For a retainer, the Account Manager chooses what happens to unused hours: expire at month-end (default) or roll over, with an optional cap in hours or an optional expiry date.
 - R5.4 Going over a period's hours requires a scope change (R6).
-- R5.5 A budget period's total hours are the base hours plus the hours of billed scope changes assigned to it. The total is computed, not stored.
+- R5.5 A budget period's **effective hour budget** is `base_hours` + rolled-over hours carried into the period + the hours of billed scope changes assigned to it. Rolled-over hours are zero for a fixed-fee project and for a retainer whose unused hours expire. It is computed, not stored, and it is the only total used for percentages and the 75% warning. While Q29 is open, the setting `retainer_warning_basis = month_only` leaves the rolled-over hours out; the default `total_with_rollover` includes them.
 
 Acceptance criteria:
 
 - `it('creates one budget period per calendar month for a retainer')`.
 - `it('defaults a retainer to expiring unused hours at month-end')`.
 - `it('applies a roll-over cap when one is set')`.
-- `it('computes a period total as base hours plus billed scope change hours')`.
+- `it('computes the effective hour budget as base plus rolled-over plus billed scope change hours')`: 40h base, 10h rolled over and 10h billed give 60h, and the warning is raised at 45h.
+- `it('leaves rolled-over hours out when the retainer warning basis is month_only')`: the same period gives 50h.
 - `it('does not let a logged hour above the budget through without a scope change')`: Given a period at its budget, when a Creative logs more hours to it, then the entry is saved and the period is flagged for a scope change request (the platform warns, it does not block; see D10).
 
 ### R6. Scope changes
@@ -234,12 +236,12 @@ Intent: Decision support; Budgets; Monthly retainers; Metric 2.
 
 Requirements:
 
-- R9.1 A warning is raised when a budget period's logged hours reach 75% of its total hours (R5.5).
+- R9.1 A warning is raised when a budget period's logged hours reach 75% of its effective hour budget (R5.5).
 - R9.2 A warning is raised once per period. It is cleared if usage falls back below 75% (for example after a reversed entry). A later crossing raises a new warning. **INTERIM** on the re-raise rule (D13).
 - R9.3 Recipients: Management (all projects), Account Managers (all projects), Team Leads (projects their department works on). Creatives, Freelancers and Finance/HR do not receive it.
 - R9.4 Team Leads see overall budget consumption as a rounded percentage, with the 75% warning on their department's projects. Creatives see the plain rounded percentage, including values above 75%, without the warning alert or badge. For these two roles the UI never renders the project-wide total used hours or total project hour budget fields, and Team Leads do not see other departments' hours.
 - R9.5 Delivery in the pilot is in-app on the dashboard. No email or push (D14).
-- R9.6 Retainer warnings follow Q29 interim setting (section 1).
+- R9.6 Retainer warnings use each period's effective hour budget (R5.5), including the Q29 interim setting.
 
 Acceptance criteria:
 
@@ -270,7 +272,7 @@ Requirements:
 - R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
 - R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment (the parent has `adjusts_time_entry_id` null). The original logger or their approver may create it. Its hours are not zero (`hours != 0`).
 - R10.10 An adjustment is saved, edited, resubmitted, returned or voided inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`, where the sum leaves out the row being changed and `new_adjustment.hours` is what that row will count after the change (0 if it is returned or voided). A change that would break this is refused. Voided adjustments are not counted.
-- R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated (R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
+- R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated against the effective hour budget (R5.5, R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
 - R10.12 Void & Replace applies to a returned ordinary entry logged to the wrong task. The logger runs it in one transaction with `lockForUpdate()` on the returned entry. The old entry becomes `voided`, which is final: it is excluded from budget totals, 75% warnings, edits, resubmission, approval and export. A new ordinary `pending` entry is created with `replaces_time_entry_id` pointing to it, with the corrected task, hours and note (R8.2). R15.2 applies to the new entry.
   - Task choice (exempt from R8.4's current-department rule, so it still works after a transfer): when the voided entry has a `department_id`, the logger may choose any task of that department (`task.department_id === voided_entry.department_id`) that is not `done`, on any active project, so a wrong-project entry can be fixed and the same Team Lead still approves it. When it has none, the logger may choose any such task assigned to them; a freelancer's replacement is approved by the replacement project's Account Manager (R10.3).
   - Overtime link: when the voided entry has an `overtime_request_id`, the replacement keeps it, and the replacement task must be on the request's project (R15.2). This narrows the any-active-project choice above. A replacement on another project is refused; what should happen to retroactive overtime in that case is open (D2).
@@ -331,8 +333,8 @@ Intent: Overtime; Confirmed overtime policy (items 1–4).
 Requirements:
 
 - R11.1 A request captures the person, the project, the work date, the requested hours, a reason category (client delay, internal rework, other) and a free-text reason.
-- R11.2 A request is raised before the work. A request raised after the work is marked "after the fact" (interim Q7).
-- R11.3 Eligible roles are full-time Creatives only (confirmed). Freelancers cannot raise requests (confirmed). Team Leads and Account Managers are off by default (Q5 interim, configurable).
+- R11.2 A request is raised before the work starts. While Q7 is open, validation refuses a `work_date` earlier than `today()` in `Asia/Bahrain`. No start time is captured, so a request dated today cannot be checked against the time the work began.
+- R11.3 Eligible roles are full-time Creatives only (confirmed). Freelancers cannot raise requests (confirmed). Team Leads and Account Managers are blocked from raising them until HR/Management confirms their eligibility (Q5 interim, configurable).
 - R11.4 The platform does not compute overtime from logged hours in the pilot. The confirmed definition (8h/day, 40h/week, Friday/Saturday, public holidays) is recorded in the intent and is not implemented as a rule here (see section 1, Q2 and Q4).
 
 Acceptance criteria:
@@ -340,7 +342,9 @@ Acceptance criteria:
 - `it('lets a full-time Creative raise an overtime request with project, date, hours and reason')`.
 - `it('refuses an overtime request from a Freelancer')`.
 - `it('refuses an overtime request from a Team Lead while the eligibility setting is off')`.
-- `it('marks a request raised after the work date as after the fact')`.
+- `it('refuses a back-dated overtime request')`: `work_date` yesterday in Bahrain is refused; today and tomorrow are accepted.
+- `it('refuses an overtime request from a Team Lead or an Account Manager')`.
+- `it('accepts weekend hours without a request as an ordinary entry counted toward the warning')`.
 - `it('does not derive overtime hours from logged time')`.
 
 ### R12. Team Lead endorsement
@@ -370,7 +374,7 @@ Intent: Overtime; Confirmed overtime policy item 2 (approval before work); Decis
 Requirements:
 
 - R13.1 Management alone decides approve or reject, at any time and without waiting. Management may approve fewer hours than requested; the approved hours are recorded.
-- R13.2 A request raised before the work is decided before the work (confirmed policy). A request raised after the work is "held" until Management decides (interim Q7).
+- R13.2 A request is decided before the work (confirmed policy). What happens to a request still `pending` after its `work_date` is open (Q7).
 - R13.3 The decision records the decider, the time and a note.
 - R13.4 A rejected request keeps its logged time (interim Q8).
 
@@ -378,7 +382,6 @@ Acceptance criteria:
 
 - `it('lets only Management approve or reject an overtime request')`.
 - `it('records approved hours that can be less than the requested hours')`.
-- `it('keeps a held after-the-fact request out of the export until Management decides')`.
 - `it('keeps time logged against a rejected request in logged hours')`.
 
 ### R14. Overtime visibility
@@ -423,19 +426,21 @@ Intent: Monthly export for Finance (Q26 closed).
 Requirements:
 
 - R16.1 The export is generated on demand for a calendar month, by Management or Finance/HR, as a draft preview or as Finalise & Export Month.
-- R16.2 Included: approved regular hours, approved overtime hours and approved freelancer hours, by person and project; BHD project values and billable scope change amounts.
-- R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, rejected overtime, held requests, and any BHD figure for a project not included in the period.
+- R16.2 Included: approved regular hours, approved overtime hours and approved freelancer hours, by person and project; BHD project values (fixed-fee values are held, R16.9) and billable scope change amounts.
+- R16.3 Excluded: pay rates, overtime costs, margins, pending or unapproved hours and rows, rejected overtime, and any BHD figure for a project not included in the period.
 - R16.4 Each entry appears once, in one category, with its work date (interim Q4). Across finalised batches, every approved record is exported exactly once.
 - R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time and the row count.
 - R16.6 Format: CSV in the pilot (G3).
 - R16.7 A draft CSV download creates no batch, stamps nothing and locks nothing.
 - R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included.
+- R16.9 **INTERIM (D29):** until Finance/Management confirms the fixed-fee billing schedule, fixed-fee `budget_periods` are held: never stamped, and their BHD project values are left out of the CSV (`budget_periods` has no `export_batch_id` column yet; it is added with the schedule). This is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
 
 Acceptance criteria:
 
 - `it('exports only approved hours for the chosen month')`.
 - `it('exports each entry once with its work date')`.
-- `it('excludes pending, rejected and held rows')`.
+- `it('excludes pending and rejected rows')`.
+- `it('omits fixed-fee project values from the export while the billing schedule is open')`.
 - `it('excludes any pay-rate, cost or margin column')`.
 - `it('records each finalisation with requester, period end and row count')`.
 - `it('leaves rows unlocked after a draft preview')`.
@@ -697,8 +702,7 @@ erDiagram
         decimal requested_hours "5,2"
         string reason_category "client_delay, internal_rework, other"
         string reason_text
-        boolean after_the_fact
-        string status "pending, approved, rejected, held"
+        string status "pending, approved, rejected"
         decimal approved_hours "5,2, nullable"
         bigint export_batch_id FK "nullable"
         string endorsement "pending, endorsed, declined, skipped"
@@ -799,7 +803,7 @@ Legend: **A** = all records; **O** = own records (the actor's project, the actor
 Notes on the matrix:
 
 - Management is the only role with **A** on overtime decisions and scope change decisions.
-- "Approved only" for Finance/HR means no Finance screen or export can show a time entry that is pending, returned or voided, or an overtime request that is pending, rejected or held (R10.8, R14.4, R16.3).
+- "Approved only" for Finance/HR means no Finance screen or export can show a time entry that is pending, returned or voided, or an overtime request that is pending or rejected (R10.8, R14.4, R16.3).
 - Management does not log time in the V1 pilot (D22).
 - A Team Lead who is also a Creative is not in scope (one primary role per user, D9).
 
@@ -810,7 +814,7 @@ Notes on the matrix:
 - `TimeEntryPolicy::view` for a Team Lead: `$teamLead->department_id === $timeEntry->department_id`.
 - `TimeEntryPolicy::approve`: a Creative's entry needs the Team Lead with `$teamLead->department_id === $timeEntry->department_id`; a Freelancer's needs the project's `account_manager_user_id`; a Team Lead's or Account Manager's needs Management. Nobody approves their own entry. An adjustment is also refused to its creator, and routes as in R10.13.
 - `OvertimeRequestPolicy::endorse`: the actor is the Team Lead of the requester's department, and no decision exists.
-- `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending or held.
+- `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending.
 - `ScopeChangePolicy::decide`: actor is Management.
 - `MonthlyExportPolicy`: actor is Management or Finance/HR.
 - `UserPolicy`: Management only.
@@ -829,7 +833,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 
 Isolation boundaries by role:
 
-- Finance/HR is isolated from every pending, returned or voided time entry, every pending, rejected or held overtime request, and from every task and draft discussion (intent, Finance row "must not see").
+- Finance/HR is isolated from every pending, returned or voided time entry, every pending or rejected overtime request, and from every task and draft discussion (intent, Finance row "must not see").
 - Team Leads are isolated to their department's people and tasks, and to time entries carrying their `department_id`, and see project-level consumption only as a rounded percentage.
 - Creatives are isolated from colleagues' individual hours and overtime, the 75% warning, and every BHD figure.
 - Freelancers are isolated to their own tasks and their own entries, with no project totals.
@@ -889,7 +893,7 @@ Each action authorizes via policy before mutating state and validates input. No 
 - `UpdateTimeEntry`, `CancelTimeEntry`: the owner, on a `pending` entry (R8.2, R10.14); `CancelTimeEntry` also covers Void/Cancel on a `returned` entry.
 - `ResubmitTimeEntry`, `VoidAndReplaceTimeEntry`: the logger, on a returned entry (R8.2, R10.12).
 - `CreateAdjustment`: the logger or their approver (R10.9, R10.10).
-- `RaiseOvertimeRequest`: creates a request (R11). Sets after-the-fact automatically from the work date.
+- `RaiseOvertimeRequest`: creates a request (R11). Refuses a back-dated `work_date` (R11.2).
 - `EndorseOvertimeRequest`: endorse or decline with reason (R12).
 - `DecideOvertimeRequest`: approve (with approved hours) or reject, by Management (R13).
 - `CreateScopeChange`, `RecordClientApproval`, `DecideScopeChange`: R6.
@@ -928,10 +932,10 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | S16 | Weekly approval view | TL, AM (freelancers), Management | Week selector, entries grouped by person and day, approve or return | `table`, `button`, `modal`, `badge` | Approve is per entry, not per week (D1) |
 | S17 | Overtime: my requests | Creative | Request form (project, date, hours, category, reason), status | `input`, `select`, `textarea`, `table`, `badge` | Full-time Creatives only |
 | S18 | Overtime: endorsement queue | TL | Department requests: endorse or decline with reason | `table`, `modal`, `textarea`, `badge` | Declined shown as "not endorsed" downstream |
-| S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | Shows held requests first |
+| S19 | Overtime: decision queue | Management | Requests with requester, project, reason, endorsement state (endorsed, declined, skipped), approved hours | `table`, `badge`, `input`, `modal`, `callout` | — |
 | S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
 | S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
-| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows |
+| S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9) |
 | S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
 | S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
 
@@ -948,8 +952,8 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 | Q1 | Overtime rates | HR/Mgmt | None; not in pilot | Phase 2 |
 | Q2 | Ramadan hours and overtime | HR/Mgmt | No automatic classification; requests only (section 1) | Overtime classification |
 | Q4 | Double counting | HR/Mgmt | Each entry counted once with its work date (section 1, R16.4) | Export totals |
-| Q5 | Eligibility of TLs and AMs; TL endorsement | HR/Mgmt | Creatives only; setting off (R11.3) | Requests from TLs and AMs |
-| Q7 | Emergency overtime without approval | HR/Mgmt | "Held: after the fact" (R13.2) | Approval flow for emergencies |
+| Q5 | Eligibility of TLs and AMs; TL endorsement | HR/Mgmt | Creatives only; TLs and AMs blocked (R11.3) | Requests from TLs and AMs |
+| Q7 | Emergency overtime without approval | HR/Mgmt | Advance requests only; back-dated ones refused (R11.2) | Recording emergency work as overtime |
 | Q8 | Rejected overtime and project hours | Mgmt/Finance | Logged time stays; counts toward warning; setting on (R13.4) | Budget and warning |
 | Q9, Q10, Q11, Q12 | TOIL, pay, bonuses, allowances, overhead | HR/Mgmt, Finance | Not in pilot (R20) | Phase 2 |
 | Q18 | Completion percentage | Mgmt/AM | Not shown | Hours-vs-progress |
@@ -981,6 +985,8 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D17. Finance/HR overtime detail.** Interim: approved rows only, without reasons (R14.4). Needed: whether the reason is visible to Finance.
 - **D18. Account Manager visibility of overtime on their projects.** Intent does not say. Interim: none (R14.5).
 - **D19. Linked hours versus approved hours.** Interim: linked hours capped at approved hours, with the cap enforced in the application (R15.3). Needed: whether a cap is wanted or whether over-approval is only a warning.
+  - **Proposed, waiting on HR/Management (not in force):** "Approved overtime hours are the hours actually worked, logged and approved against an approved overtime request, up to the number of hours Management approved. The request itself is not a payable figure." Example: 10h approved and 6h worked exports 6h. If accepted, it changes R14.4 and R16.2 to R16.8.
+  - Not settled by the proposal: hours worked past the approved number are unapproved overtime. Under the Q7 interim they are accepted as ordinary entries, so once approved they would export as regular hours; HR/Management must confirm that. No action can yet link a time entry to a request (`overtime_request_id`), which the rule needs.
 - **D20. Workload view for Account Managers.** Intent lists the view for Management and Team Leads only. Interim: not shown to Account Managers (R19).
 - **D21. Freelancer status updates.** Intent lists freelancers as viewing tasks and logging hours, not updating status. Interim: no status change for freelancers.
 - **D22. Management logging time.** Kept for the V1 pilot: Management users do not log time entries. The intent is silent on Management.
@@ -995,6 +1001,8 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D26. Historical data.** The intent says start with active and new projects and current staff. Needed: confirm no historical import is in the pilot. Interim: none.
 - **D27. User provisioning.** Intent says Management manages access by implication but does not say who creates accounts, how invitations are sent, or whether password setup by email is used. Interim: Management creates accounts; email delivery of setup is not specified.
 - **D28. Audit retention.** Intent does not say how long records are kept. Interim: kept indefinitely in the pilot.
+
+- **D29. Fixed-fee billing schedule. Open (Finance/Management).** Upfront, on completion or by milestone stage. While waiting, the CSV omits fixed-fee BHD project values and Finance takes them from the project screen (R16.9). This falls short of intent line 23.
 
 ### 9.3 Assumptions made
 
