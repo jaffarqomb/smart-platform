@@ -168,7 +168,7 @@ Requirements:
 - R6.5 "Defer" records the target project.
 - R6.6 Account Managers create scope changes and record client approval on their own projects. Management decides.
 - R6.7 Hours can be logged on a task linked to a `requested` scope change (D11). Each such entry sends an in-app warning (D14) to Management, the project's Account Manager and the Team Lead of the entry's `department_id` (none when it is null). Creatives and Freelancers never receive it, and the response to the logger carries no scope warning.
-- R6.8 When Management refuses a scope change, or the Account Manager records that the client declined it, its status becomes `refused` and `refused_at` is set. An ordinary entry on a task linked to it, whether new, edited while pending, resubmitted or a Void & Replace replacement, is allowed only if `work_date <= DATE(refused_at)` in `Asia/Bahrain`, and refused if `work_date > DATE(refused_at)`.
+- R6.8 When Management refuses a scope change, or the Account Manager records that the client declined it, its status becomes `refused` and `refused_at` is set. No time entry may have a `work_date` after the Bahrain date of the refusal on a task linked to a refused scope change, whether the entry is newly created, edited while pending, resubmitted after return, or created as a replacement via Void & Replace. Work dated on or before that date (`work_date <= DATE(refused_at)` in `Asia/Bahrain`) is allowed.
 
 Acceptance criteria:
 
@@ -176,7 +176,7 @@ Acceptance criteria:
 - `it('adds billed hours and BHD to the chosen budget period only after approval')`.
 - `it('records absorbed hours as non-billable')`.
 - `it('warns decision-makers when hours are logged on a requested scope change')`: the entry is saved; Management, the project's Account Manager and the logging department's Team Lead are warned; the Creative's screen and action response show no scope warning, and a Freelancer gets none.
-- `it('accepts work done up to the refusal date and refuses later work')`: the scope change is refused on Tuesday. On Wednesday, Monday's work is accepted and Wednesday's is refused, each checked for a new entry, a resubmission and a Void & Replace replacement.
+- `it('accepts work done up to the refusal date and refuses later work')`: the scope change is refused on Tuesday. On Wednesday, Monday's and Tuesday's work are accepted and Wednesday's is refused, each checked for a new entry, a pending edit, a resubmission and a Void & Replace replacement.
 - `it('sets refused_at when the client declines')`.
 - `it('lets only Management decide a scope change')`.
 
