@@ -163,7 +163,7 @@ Requirements:
 
 - R6.1 A scope change is logged as a formal request before work on it starts. It holds a description, planned hours, and, if billable, a BHD amount.
 - R6.2 Management decides: bill, absorb, refuse, or defer (move to another project).
-- R6.3 "Bill" adds hours and BHD to a budget period and requires that client approval is recorded first.
+- R6.3 "Bill" requires that client approval is recorded first. It sets `status = 'billed'` and the target `budget_period_id`, so only the approved extra hours (`planned_hours`) are added to that period's effective hour budget (R5.5); `base_hours` does not change. The billed BHD amount stays only in `scope_changes.amount_bhd` and is never added to `budget_periods.value_bhd`, so R16.11 exports and stamps it once.
 - R6.4 "Absorb" approves the hours as non-billable. Absorbed hours count toward logged hours and the warning but add no BHD.
 - R6.5 "Defer" records the target project.
 - R6.6 Account Managers create scope changes and record client approval on their own projects. Management decides.
@@ -173,7 +173,7 @@ Requirements:
 Acceptance criteria:
 
 - `it('refuses to bill a scope change without a recorded client approval')`.
-- `it('adds billed hours and BHD to the chosen budget period only after approval')`.
+- `it('adds billed hours to the chosen budget period only after approval')`: the period's effective hour budget rises by `planned_hours`, while its `base_hours` and `value_bhd` do not change and `amount_bhd` stays on the scope change.
 - `it('records absorbed hours as non-billable')`.
 - `it('warns decision-makers when hours are logged on a requested scope change')`: the entry is saved; Management, the project's Account Manager and the logging department's Team Lead are warned; the Creative's screen and action response show no scope warning, and a Freelancer gets none.
 - `it('accepts work done up to the refusal date and refuses later work')`: the scope change is refused on Tuesday. On Wednesday, Monday's and Tuesday's work are accepted and Wednesday's is refused, each checked for a new entry, a pending edit, a resubmission and a Void & Replace replacement.

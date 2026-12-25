@@ -1,6 +1,6 @@
 # Intent: Smart Platform
 
-Status: Approved, 2026-12-25. Based on a stakeholder interview the same day. Updated after approval with decisions on pilot scope (Q24–Q26), the overtime approval route (Q6, Q27), access for every role (Q14–Q17), approval of regular hours (Q28), hour budgets (Q13), retainers (Q19), and narrowing Team Lead and Creative project budget visibility to rounded percentage only (D24, 2026-12-25). Clarified on 2026-12-25 that Finance/HR's view-and-export-only role includes Finalise & Export Month. Accepted exception to D24 (2026-12-25): Team Leads and Creatives aren't shown total used hours or total project hour budgets, but someone on a single-department project or watching how the percentage changes after logging their own hours could still work out the total budget or a colleague's hours, and we accept this so they can pace their work and manage deadlines.
+Status: Approved, 2026-12-25. Based on a stakeholder interview the same day. Updated after approval with decisions on pilot scope (Q24–Q26), the overtime approval route (Q6, Q27), access for every role (Q14–Q17), approval of regular hours (Q28), hour budgets (Q13), retainers (Q19), and narrowing Team Lead and Creative project budget visibility to rounded percentage only (D24, 2026-12-25). Clarified on 2026-12-25 that Finance/HR's view-and-export-only role includes Finalise & Export Month. Accepted exception to D24 (2026-12-25): Team Leads and Creatives aren't shown total used hours or total project hour budgets, but someone on a single-department project or watching how the percentage changes after logging their own hours could still work out the total budget or a colleague's hours, and we accept this so they can pace their work and manage deadlines. Accepted by the owner for the Version 1 pilot (2026-12-25): a temporary hold on overtime in the monthly export (see [Monthly export for Finance](#monthly-export-for-finance)).
 
 This document says what the platform is for and why. It contains no design. The only settled overtime rules are those under [Confirmed overtime policy](#confirmed-overtime-policy) and [Overtime approval route](#overtime-approval-route). Every other overtime or pay rule is listed under [Open questions](#open-questions) until HR/Management confirms it.
 
@@ -113,6 +113,8 @@ The pilot gives Finance/HR a simple monthly CSV/Excel file to prepare payroll an
 
 **Excluded until Phase 2:** pay rates, overtime costs and margins.
 
+**Temporary overtime hold (Version 1 pilot), accepted by the owner on 2026-12-25.** While HR/Management finalises the overtime payout rules, approved overtime requests and the time entries linked to them are left out of the monthly CSV rather than paid wrongly. They go into the next export once the rules are confirmed and the hold is lifted. The hold covers only linked entries: extra hours logged without a link to a request still export as regular hours.
+
 ### Teams
 
 - Let Account Managers assign tasks to a department or a person. Let Management rebalance any tasks, and Team Leads rebalance within their own department.
@@ -129,7 +131,7 @@ The Phase 2 thresholds are **configurable workload alert settings**. Some curren
 - Capture overtime requests with the person, project and reason (e.g. client delay or internal rework).
 - Get a decision on each request before the work is done.
 - Give Management live visibility of overtime hours by person and project.
-- Let Finance/HR see approved overtime hours and include them in the monthly export.
+- Let Finance/HR see approved overtime hours and include them in the monthly export. In the Version 1 pilot this is temporarily held (see [Monthly export for Finance](#monthly-export-for-finance)).
 
 #### Confirmed overtime policy
 
