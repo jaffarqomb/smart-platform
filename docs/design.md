@@ -69,7 +69,7 @@ Intent: Users and roles; Out of scope (client access, multi-agency).
 
 Requirements:
 
-- R1.1 Six roles exist: Management/Founders, Account Manager, Team Lead, Creative, Finance/HR, Freelancer. Each user has exactly one role in the pilot (Gap, D9).
+- R1.1 Six roles exist: Management/Founders, Account Manager, Team Lead, Creative, Finance/HR, Freelancer. Each user has exactly one primary role, stored in `users.role` (`management`, `account_manager`, `team_lead`, `creative`, `finance_hr`, `freelancer`). There is no `role_user` pivot table (D9).
 - R1.2 Self-service registration is off. Accounts are created by Management.
 - R1.3 Login uses the existing Fortify login. Two-factor authentication and passkeys are available as configured. Only one login path may grant access to the application (Gap, D16).
 - R1.4 Clients have no accounts and no routes.
@@ -120,6 +120,7 @@ Intent: Project tracking; Budgets.
 Requirements:
 
 - R4.1 A project belongs to one client and one Account Manager.
+  - Being a project's Account Manager is a relationship on the record, separate from the user's role: `projects.account_manager_user_id` may reference a user whose role is `account_manager` or `management` (D9).
 - R4.2 A project is either fixed-fee or monthly retainer.
 - R4.3 A project records a deadline and a status (active, complete, archived). Completion is recorded by the Account Manager after client approval.
 - R4.4 The BHD value and the planned hours are entered separately. The platform never converts one into the other (intent: no automatic conversion).
@@ -181,13 +182,17 @@ Requirements:
 
 - R7.1 A task belongs to one project. It holds a title, a short status note history, a due date, planned hours, a status (to do, in progress, blocked, done), and an optional link to external files (no file storage).
 - R7.2 A task is assigned to a department or to a person. A department task can be taken by a person later (Gap, D5).
-- R7.3 Account Managers assign tasks on their own projects. Management assigns anywhere. Team Leads rebalance tasks only within their department.
+- R7.3 Account Managers assign tasks on their own projects. Management assigns anywhere. Team Leads rebalance tasks only within their department, and can create a task under their own department when it is helping another (R7.5).
 - R7.4 Freelancers see only their own assigned tasks and their planned hours.
+- R7.5 Task-department invariant (D4): when `task.department_id` is not null, an internal assignee must belong to that department (`assignee.department_id === task.department_id`). A freelancer (no department) can be assigned only to a task with no department. For short-notice help across departments, an Account Manager, Management or the helping department's Team Lead creates a separate task under the helping department; nobody is assigned to another department's task.
+- R7.6 Department transfer: when a user moves to a new department, every task assigned to them in the old department with `status != 'done'` is unassigned (`assignee_user_id = null`) in the same transaction. The task stays in the old department's queue, and the old Team Lead is notified in the app (D14). Time entries keep their `department_id`.
 
 Acceptance criteria:
 
 - `it('lets an Account Manager create a task only on their own project')`.
 - `it('lets a Team Lead move a task only within their department')`.
+- `it('refuses an assignee from another department on a department task')`: `assignee.department_id` must equal `task.department_id`, and a freelancer is refused on any department task.
+- `it('unassigns incomplete tasks in the old department when a user transfers')`: tasks that are not `done` have no assignee and stay in the old department, `done` tasks are unchanged, and the old Team Lead is notified.
 - `it('shows a Freelancer only their own assigned tasks')`.
 - `it('stores short status notes, not chat threads')`.
 
@@ -203,10 +208,10 @@ Requirements:
   - **Resubmitting a returned ordinary entry** (same record, `returned` to `pending`): `task_id` cannot change; hours (R8) and note can. `work_date` may stay or move within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
   - **Void & Replace** (`replaces_time_entry_id` set): `work_date` is within the voided entry's original week and `<= today()` (R10.12).
   - **Adjustment** (`adjusts_time_entry_id` set): exempt from the current week; `adjustment.work_date === parent.work_date`.
-  - **Editing a pending ordinary entry** (`pending` to `pending`): `hours`, `note`, the assigned `task_id` (R8.4, R15.2) and `work_date` can change. `work_date` stays within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
+  - **Editing a pending ordinary entry** (`pending` to `pending`): `hours`, `note`, the assigned `task_id` (R8.4, R15.2; a new task that has a department must match the entry's `department_id`) and `work_date` can change. `work_date` stays within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
   - **Editing a pending adjustment**: `hours` (R10.10) and `note` only.
 - R8.3 A logged entry counts toward the 75% warning immediately, before approval. A `voided` entry counts toward nothing.
-- R8.4 Creatives log to tasks assigned to them or to their department (Gap, D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them.
+- R8.4 Creatives can log ordinary entries only to tasks assigned directly to them, or to their department's tasks (`task.department_id === user.department_id`), on projects they work on (D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them. Management does not log time (D22). The rule is checked when an entry is created and when its `task_id` changes; keeping the same task on a pending edit or resubmission is not re-checked, so a transfer does not strand an open entry. Void & Replace has its own rule (R10.12).
 - R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
 
 Acceptance criteria:
@@ -256,8 +261,8 @@ Intent: Time logging and approval of regular hours (Q28 closed).
 Requirements:
 
 - R10.1 Approval is per entry, and the weekly review is a view that groups entries by week (see D1). An entry is approved by exactly one approver.
-- R10.2 Creatives' entries are approved by their department's Team Lead.
-- R10.3 Freelancers' entries are approved by the Account Manager of the project the task belongs to.
+- R10.2 Creatives' entries are approved by the Team Lead of the department recorded on the entry (`time_entries.department_id`), even if the Creative has since transferred.
+- R10.3 Freelancers' entries are approved strictly by the user in `projects.account_manager_user_id` of the task's project, whether that user's role is `account_manager` or `management`. No other user can approve them.
 - R10.4 Team Leads' and Account Managers' entries are approved by Management.
 - R10.5 Approvers cannot approve their own entries.
 - R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger resubmits it (R8.2) or uses Void & Replace (R10.12). Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. The lock comes from the stamp, not from the calendar month ending (D2).
@@ -267,6 +272,7 @@ Requirements:
 - R10.10 An adjustment is saved, edited, resubmitted, returned or voided inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`, where the sum leaves out the row being changed and `new_adjustment.hours` is what that row will count after the change (0 if it is returned or voided). A change that would break this is refused. Voided adjustments are not counted.
 - R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated (R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
 - R10.12 Void & Replace applies to a returned ordinary entry logged to the wrong task. The logger runs it in one transaction with `lockForUpdate()` on the returned entry. The old entry becomes `voided`, which is final: it is excluded from budget totals, 75% warnings, edits, resubmission, approval and export. A new ordinary `pending` entry is created with `replaces_time_entry_id` pointing to it, with the corrected task, hours and note (R8.2). R15.2 applies to the new entry.
+  - Task choice (exempt from R8.4's current-department rule, so it still works after a transfer): when the voided entry has a `department_id`, the logger may choose any task of that department (`task.department_id === voided_entry.department_id`) that is not `done`, on any active project, so a wrong-project entry can be fixed and the same Team Lead still approves it. When it has none, the logger may choose any such task assigned to them; a freelancer's replacement is approved by the replacement project's Account Manager (R10.3).
 - R10.13 Nobody may approve an adjustment they created (`approved_by_user_id !== created_by_user_id`), whoever's entry it adjusts. If the logger created it, their normal approver approves (R10.2 to R10.4). If a Team Lead or Account Manager created it, Management approves. If a Management user created it, a different Management user approves.
 - R10.14 A time entry changes status only as listed below. Every other transition is refused. The owner is the logger (`user_id`) of an ordinary entry and the creator (`created_by_user_id`) of an adjustment. The approver is set by R10.2 to R10.5 and R10.13. Stamped means `export_batch_id` is set.
 
@@ -289,6 +295,9 @@ Acceptance criteria:
 
 - `it('routes a Creative entry to their department Team Lead')`.
 - `it('routes a Freelancer entry to the Account Manager of the task project')`.
+- `it('lets a founder who is the project Account Manager approve freelancer hours')`: a `management` user set as `projects.account_manager_user_id` approves a freelancer entry on that project, and another Account Manager is refused.
+- `it('routes entries by the department that did the work across a transfer')`: a Creative logs 5.00h on Monday in Design, transfers to Video mid-week and logs on Wednesday. Monday's entry goes to the Design Team Lead and Wednesday's to the Video Team Lead. After Monday's entry is exported, the logger adds a -2.00h adjustment in April: it has `department_id` = Design, the Design Team Lead approves it, and the Design subtotal drops from 5.00h to 3.00h.
+- `it('lets a transferred Creative void and replace within the original department')`: after moving from Design to Video, the logger replaces a returned Design entry with a different Design task on another project. The replacement keeps `department_id` = Design.
 - `it('routes a Team Lead entry to Management')`.
 - `it('refuses an approval of an entry by its own logger')`.
 - `it('refuses an edit to an approved entry by Finance/HR')`.
@@ -535,6 +544,11 @@ Notes on normal form:
 
 - Hours are stored once, on the time entry. The project of an entry is reached through its task. Project is not stored on the entry (3NF: no transitive dependency).
 - The department of a person is stored once, on the user. The Team Lead of a department is stored once, on the department.
+- `time_entries.department_id` records which department did the work. It is a historical fact about the entry, not a copy of `users.department_id` (which changes on transfer), so it does not break 3NF. It is set at creation and never changed:
+  - New ordinary entry: the logger's `department_id` at creation (null for freelancers and Account Managers).
+  - Adjustment (`adjusts_time_entry_id` set): the parent's `department_id`, never the logger's or creator's current department.
+  - Replacement (`replaces_time_entry_id` set): the voided entry's `department_id` (null for freelancers).
+- Every Team Lead query on time entries and every `TimeEntryPolicy` method compares `$teamLead->department_id === $timeEntry->department_id`, on the entry itself.
 - Used hours, percentages, budget totals and warning state are derived from the base facts, except the warning itself, which is a dated event (`budget_alerts`) so that metric 2 (time to notice) can be measured.
 - Approval facts live on the time entry and the overtime request, since each approval is a fact about that single row.
 - Retainer and fixed-fee budgets share one table (`budget_periods`), so the shape of a budget is not duplicated.
@@ -560,6 +574,7 @@ erDiagram
     TASKS ||--o{ TASK_NOTES : "has status notes"
     USERS ||--o{ TASK_NOTES : "writes"
     TASKS ||--o{ TIME_ENTRIES : "receives"
+    DEPARTMENTS |o--o{ TIME_ENTRIES : "did the work"
     USERS ||--o{ TIME_ENTRIES : "logs"
     USERS |o--o{ TIME_ENTRIES : "approves (approved_by)"
     OVERTIME_REQUESTS |o--o{ TIME_ENTRIES : "covers"
@@ -656,6 +671,7 @@ erDiagram
         bigint id PK
         bigint task_id FK
         bigint user_id FK
+        bigint department_id FK "nullable, set at creation, immutable"
         bigint overtime_request_id FK "nullable"
         bigint adjusts_time_entry_id FK "nullable, set on adjustments only"
         bigint replaces_time_entry_id FK,UK "nullable, unique, set on replacements only"
@@ -729,6 +745,7 @@ Constraints the diagram does not show (enforced in the application and tested):
 - `adjusts_time_entry_id` points only to an ordinary entry, and the net of an entry and its adjustments is never below zero (R10.9, R10.10).
 - `replaces_time_entry_id` is unique and points to a `voided` entry. There is no reverse column.
 - `created_by_user_id` is `NOT NULL` on every time entry: the logger on an ordinary entry, the creator on an adjustment (R10.13).
+- `time_entries.department_id` is set at creation by the source rules above and is never updated.
 - `version` is `unsignedInteger`, default 1, and is incremented on every edit or transition (R10.15).
 - A row with an `export_batch_id` is never changed (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
@@ -760,12 +777,12 @@ Legend: **A** = all records; **O** = own records (the actor's project, the actor
 | Record client approval | A | O (own) | — | — | — | — |
 | Decide scope change | A | — | — | — | — | — |
 | See scope change BHD | A | O (own) | — | — | A | — |
-| Create and assign tasks | A | O (own project) | Rebalance within dept | — | — | — |
+| Create and assign tasks | A | O (own project) | Own dept: create helper tasks, rebalance | — | — | — |
 | See tasks | A | A | Dept tasks | Tasks on projects they work on | — | Own tasks |
 | Update task status | A | O | Dept tasks | Assigned tasks | — | — (Gap D21) |
-| Log time | Gap D22 | Yes (own) | Yes (own) | Yes (own) | — | Yes (own tasks) |
-| See individual logged hours | A | Own projects (Gap D23) | Dept people | Own only | Approved only | Own only |
-| Approve regular hours | Team Lead/AM entries | Freelancer entries on own projects | Creative entries in dept | — | — | — |
+| Log time | — (D22) | Yes (own) | Yes (own) | Yes (own) | — | Yes (own tasks) |
+| See individual logged hours | A | Own projects (Gap D23) | Entries with own dept | Own only | Approved only | Own only |
+| Approve regular hours | Team Lead/AM entries; freelancer entries on projects they manage | Freelancer entries on own projects | Creative entries with own dept | — | — | — |
 | See 75% warning | A | A | Dept projects (percentage only) | — | — | — |
 | Raise overtime request | — | Off by default (Q5) | Off by default (Q5) | Full-time only | — | — |
 | Endorse overtime | — | — | Own dept requests | — | — | — |
@@ -781,14 +798,15 @@ Notes on the matrix:
 
 - Management is the only role with **A** on overtime decisions and scope change decisions.
 - "Approved only" for Finance/HR means no Finance screen or export can show a time entry that is pending, returned or voided, or an overtime request that is pending, rejected or held (R10.8, R14.4, R16.3).
-- Management logging time (D22) is open; the matrix allows it only if the user also holds a logging role, which the one-role rule (D9) forbids. The Management row is therefore "Gap".
-- A Team Lead who is also a Creative is not in scope (one role per user, D9).
+- Management does not log time in the V1 pilot (D22).
+- A Team Lead who is also a Creative is not in scope (one primary role per user, D9).
 
 ### 4.2 Policy rules in plain statements
 
 - `ProjectPolicy::view`: Management, Finance/HR: any project. Account Manager: any project (they may see hours and budgets of other Account Managers' projects; BHD is governed separately). Team Lead: a project where at least one task belongs to their department. Creative: a project where at least one task is assigned to them or their department. Freelancer: a project where they hold at least one task, shown with name only.
 - `ProjectPolicy::viewBhd`: Management, Finance/HR, or the project's Account Manager. No other role.
-- `TimeEntryPolicy::approve`: the entry's user is in the approver's scope (Creative in the Team Lead's department; Freelancer on the Account Manager's project; Team Lead or Account Manager on Management) and the approver is not the entry's logger. An adjustment is also refused to its creator, and routes as in R10.13.
+- `TimeEntryPolicy::view` for a Team Lead: `$teamLead->department_id === $timeEntry->department_id`.
+- `TimeEntryPolicy::approve`: a Creative's entry needs the Team Lead with `$teamLead->department_id === $timeEntry->department_id`; a Freelancer's needs the project's `account_manager_user_id`; a Team Lead's or Account Manager's needs Management. Nobody approves their own entry. An adjustment is also refused to its creator, and routes as in R10.13.
 - `OvertimeRequestPolicy::endorse`: the actor is the Team Lead of the requester's department, and no decision exists.
 - `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending or held.
 - `ScopeChangePolicy::decide`: actor is Management.
@@ -810,7 +828,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 Isolation boundaries by role:
 
 - Finance/HR is isolated from every pending, returned or voided time entry, every pending, rejected or held overtime request, and from every task and draft discussion (intent, Finance row "must not see").
-- Team Leads are isolated to their department's people and tasks, and see project-level consumption only as a rounded percentage.
+- Team Leads are isolated to their department's people and tasks, and to time entries carrying their `department_id`, and see project-level consumption only as a rounded percentage.
 - Creatives are isolated from colleagues' individual hours and overtime, the 75% warning, and every BHD figure.
 - Freelancers are isolated to their own tasks and their own entries, with no project totals.
 - Account Managers are isolated from other Account Managers' BHD figures.
@@ -873,7 +891,8 @@ Each action authorizes via policy before mutating state and validates input. No 
 - `EndorseOvertimeRequest`: endorse or decline with reason (R12).
 - `DecideOvertimeRequest`: approve (with approved hours) or reject, by Management (R13).
 - `CreateScopeChange`, `RecordClientApproval`, `DecideScopeChange`: R6.
-- `CreateTask`, `AssignTask`, `UpdateTaskStatus`, `AddTaskNote`: R7.
+- `CreateTask`, `AssignTask`, `UpdateTaskStatus`, `AddTaskNote`: R7. `CreateTask` and `AssignTask` enforce R7.5.
+- `TransferUserDepartment`: Management, from the admin panel. Changes the department, unassigns tasks and notifies the old Team Lead (R7.6).
 - `SetBudgetPeriod`, `SetRetainerPolicy`: R5.
 - `GenerateMonthlyExport`: builds a draft CSV and an audit record; stamps nothing (R16.7).
 - `FinaliseMonthlyExport`: creates the export batch, stamps the claimed rows and writes an audit record, in one transaction (R16.8).
@@ -943,12 +962,12 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D1. Weekly approval unit. Resolved (2026-12-25),** confirmed by Management/HR. The approval week runs Sunday through Saturday, matching the Sunday to Thursday workweek and the Friday and Saturday weekend. Friday and Saturday hours belong to the week that just ended. Approval stays per entry.
 - **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; a returned entry is resubmitted or voided and replaced. Exported entries are immutable and are corrected by adjustments, created by the logger or their approver and never approved by their creator (R10.6, R10.9 to R10.13).
 - **D3. Hour granularity.** Interim default 0.25 hours (R8.5). Needed: the real granularity or whether minutes are used. **Blocks build** of the time log input.
-- **D4. Creative task scope.** Back-dating is settled by R8.2. Interim: creatives log only to tasks assigned to them or their department (R8.4). Needed: whether creatives may log to any task on a project they work on. **Blocks build** of the time log validation.
+- **D4. Creative task scope. Resolved (2026-12-25).** Creatives log only to tasks assigned to them or their department (R8.4). A department task takes only that department's people; help across departments gets its own task (R7.5). A transfer unassigns incomplete tasks (R7.6). Void & Replace keeps the original department (R10.12).
 - **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
 - **D6. People in more than one department.** Interim: one department per person.
 - **D7. Freelancer department.** Interim: no department. Needed: whether freelancers belong to a department for any reason (intent silent).
 - **D8. Monthly BHD value for retainers.** The intent says "BHD project values and billable scope change amounts" are exported, but does not say a retainer has a monthly BHD value. Interim: optional per period, exported only when entered. **Blocks build** of the retainer BHD field and export (not Phase 2 margin).
-- **D9. One role per user.** Interim: one role. Needed: whether Management or Finance/HR can also be a Team Lead or a Creative, and whether a person can be both Finance/HR and Management. **Blocks build** of the role model.
+- **D9. One role per user. Resolved (2026-12-25).** One primary role in `users.role`, no `role_user` pivot. A project's Account Manager is a record relationship and may be a `management` user, who then approves its freelancer entries (R4.1, R10.3).
 - **D10. Enforcement of budget overrun.** The intent says the warning comes before an overrun and "passing 100% is the overrun itself". It does not say whether logging past the budget is blocked. Interim: warned, not blocked (R5.5). Needed: confirm.
 - **D11. Logging against a pending scope change.** Intent says the change is logged before work starts, but not what happens if work is logged first. Interim: refuse (R6, last criterion). **Blocks build** of R6 enforcement. Needs a decision.
 - **D12. Timezone and week. Resolved (2026-12-25).** `config/app.php` `timezone` will be set to `Asia/Bahrain` (Option A; not changed yet). Stored timestamps, `today()`, the Sunday to Saturday approval week and export cutoffs all use it. Safe because Bahrain has no daylight saving time and there is no existing data. What this gives up: stored database timestamps are Bahrain local time (UTC+3), not UTC, which matters if an external system ever reads the database directly.
@@ -961,7 +980,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D19. Linked hours versus approved hours.** Interim: linked hours capped at approved hours, with the cap enforced in the application (R15.3). Needed: whether a cap is wanted or whether over-approval is only a warning.
 - **D20. Workload view for Account Managers.** Intent lists the view for Management and Team Leads only. Interim: not shown to Account Managers (R19).
 - **D21. Freelancer status updates.** Intent lists freelancers as viewing tasks and logging hours, not updating status. Interim: no status change for freelancers.
-- **D22. Management logging time.** Intent says Team Leads and Account Managers log hours; it is silent on Management. Interim: Management does not log in the pilot.
+- **D22. Management logging time.** Kept for the V1 pilot: Management users do not log time entries. The intent is silent on Management.
 - **D23. Account Manager sight of individual hours.** Intent says AMs see "logged hours" on other AMs' projects but does not say whether AMs see per-person hours on their own projects. Interim: per-person on own projects, as an assumption (flagged).
 - **D24. Aggregate visibility for Team Leads and Creatives (Resolved — Accepted Risk, 2026-12-25).** Decided by the project owner. Two-contributor threshold dropped.
   - **Team Leads:** See their own department's tasks and hour subtotal, plus overall project budget consumption rounded to the nearest whole percentage and the 75% warning badge when reached. Never see project-wide total used hours or total project hour budget fields.
