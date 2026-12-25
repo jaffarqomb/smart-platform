@@ -9,7 +9,10 @@ use Filament\Panel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
@@ -25,6 +28,8 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property Carbon|null $email_verified_at
  * @property string $password
  * @property UserRole $role
+ * @property int|null $department_id
+ * @property bool $is_full_time
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
@@ -50,7 +55,40 @@ class User extends Authenticatable implements FilamentUser, MustVerifyEmail, Pas
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role' => UserRole::class,
+            'is_full_time' => 'boolean',
         ];
+    }
+
+    /**
+     * Role and department are written only by the user actions, never by mass assignment (R3).
+     */
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
+    }
+
+    /**
+     * The department this user leads, if any.
+     */
+    public function ledDepartment(): HasOne
+    {
+        return $this->hasOne(Department::class, 'team_lead_user_id');
+    }
+
+    /**
+     * People a Team Lead may see: their own department only (R3.5). Anyone else, or a Team Lead without a department, sees nobody.
+     *
+     * @param  Builder<User>  $query
+     */
+    public function scopeInDepartmentOf(Builder $query, self $viewer): void
+    {
+        if ($viewer->role !== UserRole::TeamLead || $viewer->department_id === null) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $query->where('department_id', $viewer->department_id);
     }
 
     /**
