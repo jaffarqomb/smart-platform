@@ -471,6 +471,7 @@ Acceptance criteria:
 - `it('exports nothing twice when Finalise is clicked twice')`.
 - `it('includes a late-approved prior-month entry in the next batch')`.
 - `it('re-downloads a finalised file byte for byte')`: finalise April (`$batch`), then approve a late March entry and rename the employee and the project. `/exports/batches/{$batch->id}/download` returns the same bytes as the original export.
+- `it('refuses a batch download to a Team Lead')`: `GET /exports/batches/{$batch->id}/download` returns 403.
 - `it('refuses an export to Creatives, Team Leads, Account Managers and Freelancers')`.
 
 ### R17. Visibility of hours and BHD figures
@@ -755,7 +756,7 @@ erDiagram
         date period_end
         timestamp finalised_at
         integer row_count
-        longtext frozen_csv "written at finalisation, immutable"
+        longtext frozen_csv "NOT NULL, written at finalisation, immutable"
     }
     AUDIT_EVENTS {
         bigint id PK
@@ -782,6 +783,7 @@ Constraints the diagram does not show (enforced in the application and tested):
 - `replaces_time_entry_id` is unique and points to a `voided` entry. There is no reverse column.
 - `created_by_user_id` is `NOT NULL` on every time entry: the logger on an ordinary entry, the creator on an adjustment (R10.13).
 - `time_entries.department_id` is set at creation by the source rules above and is never updated.
+- `export_batches.frozen_csv` is a deliberate denormalisation: it stores a finished copy of the file so that historical payroll exports cannot drift when a user, department or project is renamed. It is `NOT NULL`. The batch row is needed before rows can be stamped, so it is inserted with an empty value and filled before the same transaction commits (R16.8).
 - `version` is `unsignedInteger`, default 1, and is incremented on every edit or transition (R10.15).
 - A row with an `export_batch_id` is never changed after it is stamped (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
@@ -797,7 +799,7 @@ Constraints the diagram does not show (enforced in the application and tested):
 
 ## 4. Roles and permissions (Laravel Policies)
 
-Authorization uses Laravel Policies and Gates only. Policies to build: `ProjectPolicy`, `BudgetPeriodPolicy`, `ScopeChangePolicy`, `TaskPolicy`, `TimeEntryPolicy` (including the approve ability), `OvertimeRequestPolicy` (including endorse and decide), `BudgetAlertPolicy`, `MonthlyExportPolicy` (Gate), `UserPolicy`, `DepartmentPolicy`, `AuditEventPolicy` (view only), and `InterimSettingPolicy`.
+Authorization uses Laravel Policies and Gates only. Policies to build: `ProjectPolicy`, `BudgetPeriodPolicy`, `ScopeChangePolicy`, `TaskPolicy`, `TimeEntryPolicy` (including the approve ability), `OvertimeRequestPolicy` (including endorse and decide), `BudgetAlertPolicy`, `MonthlyExportPolicy` (Gate), `ExportBatchPolicy` (download), `UserPolicy`, `DepartmentPolicy`, `AuditEventPolicy` (view only), and `InterimSettingPolicy`.
 
 Legend: **A** = all records; **O** = own records (the actor's project, the actor's department, the actor's own rows, as stated); **—** = no access; **Agg** = aggregate only, no row detail.
 
@@ -848,6 +850,7 @@ Notes on the matrix:
 - `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending.
 - `ScopeChangePolicy::decide`: actor is Management.
 - `MonthlyExportPolicy`: actor is Management or Finance/HR.
+- `ExportBatchPolicy::download`: Management and Finance/HR only; every other role gets 403. Batch ids are sequential and easy to guess, so the route is authorised against this policy on every request.
 - `UserPolicy`: Management only.
 
 ---
@@ -860,7 +863,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 2. **Query scoping.** Each model that holds hours or money exposes a scope named for the viewer (for example "visible to this user"). Controllers and Livewire components never query the base model for a list; they use the scope. The scope is the single place that decides which rows a role sees (R17). Tests cover each role against each scope.
 3. **Policies.** Every write and every single-record read goes through a policy (section 4). A query scope alone is not sufficient for single-record routes.
 4. **Component state.** Livewire public properties and rendered attributes are sent to the browser. A figure a role may not see is never loaded into a component property, a view model, a JSON payload or an HTML attribute for that role. Restricted figures are omitted at the data-building step, not hidden in the view (R17.1–R17.5).
-5. **Exports and downloads.** A draft preview is generated per request. A finalised file is served from `export_batches.frozen_csv` (R16.10). Neither is stored in a public folder, and both routes require the export policy. Each export records who generated it (R16.5).
+5. **Exports and downloads.** A draft preview is generated per request. A finalised file is served from `export_batches.frozen_csv` (R16.10). Neither is stored in a public folder. The preview route requires `MonthlyExportPolicy` and the batch download requires `ExportBatchPolicy::download`. Each export records who generated it (R16.5).
 
 Isolation boundaries by role:
 
@@ -913,7 +916,7 @@ All routes use the existing `auth` and `verified` middleware. Each route is also
 | `/workload` | Livewire page | Management (all), Team Lead (dept) | Combined planned hours per person |
 | `/exports/monthly` | Livewire page with month input | Management, Finance/HR | Choose month, see row count, generate |
 | `/exports/monthly/{month}/preview` | HTTP file download | Management, Finance/HR | Draft preview of unfinalised rows (policy-checked, not stored) |
-| `GET /exports/batches/{exportBatch}/download` | HTTP file download | Management, Finance/HR | Stream the frozen CSV of a finalised batch (policy-checked) |
+| `GET /exports/batches/{exportBatch}/download` | HTTP file download | Management, Finance/HR | Stream the frozen CSV of a finalised batch (`ExportBatchPolicy::download`) |
 | `/admin` | Filament panel, existing | Management, Finance/HR (R2) | Reference data, users, departments, clients, interim settings, audit view |
 
 ### 7.3 Livewire actions (server-side, validated and authorized)
