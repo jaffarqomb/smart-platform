@@ -167,13 +167,17 @@ Requirements:
 - R6.4 "Absorb" approves the hours as non-billable. Absorbed hours count toward logged hours and the warning but add no BHD.
 - R6.5 "Defer" records the target project.
 - R6.6 Account Managers create scope changes and record client approval on their own projects. Management decides.
+- R6.7 Hours can be logged on a task linked to a `requested` scope change (D11). Each such entry sends an in-app warning (D14) to Management, the project's Account Manager and the Team Lead of the entry's `department_id` (none when it is null). Creatives and Freelancers never receive it, and the response to the logger carries no scope warning.
+- R6.8 When Management refuses a scope change, or the Account Manager records that the client declined it, its status becomes `refused` and `refused_at` is set. An ordinary entry on a task linked to it, whether new, edited while pending, resubmitted or a Void & Replace replacement, is allowed only if `work_date <= DATE(refused_at)` in `Asia/Bahrain`, and refused if `work_date > DATE(refused_at)`.
 
 Acceptance criteria:
 
 - `it('refuses to bill a scope change without a recorded client approval')`.
 - `it('adds billed hours and BHD to the chosen budget period only after approval')`.
 - `it('records absorbed hours as non-billable')`.
-- `it('blocks a time entry against a scope change that has no decision yet')`: Given a scope change with status "requested", when a Creative logs time to a task linked to it, then the time is refused (intent: work starts after logging; decision before work is the default). **Gap** D11 on whether this is a block or a warning.
+- `it('warns decision-makers when hours are logged on a requested scope change')`: the entry is saved; Management, the project's Account Manager and the logging department's Team Lead are warned; the Creative's screen and action response show no scope warning, and a Freelancer gets none.
+- `it('accepts work done up to the refusal date and refuses later work')`: the scope change is refused on Tuesday. On Wednesday, Monday's work is accepted and Wednesday's is refused, each checked for a new entry, a resubmission and a Void & Replace replacement.
+- `it('sets refused_at when the client declines')`.
 - `it('lets only Management decide a scope change')`.
 
 ### R7. Tasks
@@ -250,9 +254,9 @@ Acceptance criteria:
 - `it('counts pending hours toward the warning')`.
 - `it('does not show the warning to a Creative')`.
 - `it('does not show a Team Lead the hours of another department behind the percentage')`.
-- `it('never gives a Team Lead the total used hours or total hour budget of a project')`: Given a 160-hour project budget with 37 Design hours and 51 Video hours logged (88 total used, 55%), when the Design Team Lead views the project, then their component data contains 37 (department subtotal) and 55%, and does not contain 88 (total used), 160 (total budget) or the 75% warning badge.
+- `it('omits total used hours and total project hour budget from component state for Team Leads and Creatives')`: with a 160-hour budget, 37 Design hours and 51 Video hours logged (88 used, 55%), the Design Team Lead's component data contains 37 and 55% and not 88, 160 or the 75% warning badge; a Creative's page and component data contain neither 88 nor 160.
 - `it('shows the 75% warning badge to a Team Lead at or above threshold without revealing totals')`: Given a 160-hour project budget with 45 Design hours and 83 Video hours logged (128 total used, 80%), when the Design Team Lead views the project, then their component data contains 45 (department subtotal), 80% and the 75% warning badge, and does not contain 128 (total used) or 160 (total budget).
-- `it('never gives a Creative the total used hours or total hour budget of a project')`: both figures are absent from the page and the component data.
+- `it('raises the 75% warning against the effective budget including rolled-over hours')`: 40h base plus 10h rolled over gives 50h; at 30h (75% of base) there is no warning, and at 37.5h there is one.
 - `it('shows a Creative a percentage above 75 without the warning badge')`.
 - `it('uses the interim retainer basis set in configuration')`.
 
@@ -267,10 +271,19 @@ Requirements:
 - R10.3 Freelancers' entries are approved strictly by the user in `projects.account_manager_user_id` of the task's project, whether that user's role is `account_manager` or `management`. No other user can approve them.
 - R10.4 Team Leads' and Account Managers' entries are approved by Management.
 - R10.5 Approvers cannot approve their own entries.
-- R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger resubmits it (R8.2) or uses Void & Replace (R10.12). Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. The lock comes from the stamp, not from the calendar month ending (D2).
+- R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger resubmits it (R8.2) or uses Void & Replace (R10.12). Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. Finalise and Return lock the same row, so only one of them can win (R10.15, R16.8). The lock comes from the stamp, not from the calendar month ending (D2).
 - R10.7 Finance/HR cannot edit any entry (intent).
 - R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
-- R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment (the parent has `adjusts_time_entry_id` null). The original logger or their approver may create it. Its hours are not zero (`hours != 0`).
+- R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment (the parent has `adjusts_time_entry_id` null). The original logger or their approver may create it. Every column has one source:
+
+  | Source | Columns |
+  |---|---|
+  | Parent entry | `user_id`, `task_id` (and so the project), `department_id`, `work_date`, `overtime_request_id` |
+  | Creator | `created_by_user_id` = `auth()->id()` |
+  | Input | `adjusts_time_entry_id` (an ordinary entry only); `hours` (`!= 0`, in the R8.5 step, interim 0.25h, net never below zero under R10.10); `note` (required, not blank) |
+  | System | new `id`, `status = 'pending'`, `version = 1`, `logged_at = now()`; `export_batch_id`, `replaces_time_entry_id`, `approved_by_user_id`, `approved_at` and `return_reason` are null |
+
+  The form request does not accept `user_id`, `task_id`, `overtime_request_id` or any other parent or system column from the user.
 - R10.10 An adjustment is saved, edited, resubmitted, returned or voided inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`, where the sum leaves out the row being changed and `new_adjustment.hours` is what that row will count after the change (0 if it is returned or voided). A change that would break this is refused. Voided adjustments are not counted.
 - R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated against the effective hour budget (R5.5, R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
 - R10.12 Void & Replace applies to a returned ordinary entry logged to the wrong task. The logger runs it in one transaction with `lockForUpdate()` on the returned entry. The old entry becomes `voided`, which is final: it is excluded from budget totals, 75% warnings, edits, resubmission, approval and export. A new ordinary `pending` entry is created with `replaces_time_entry_id` pointing to it, with the corrected task, hours and note (R8.2). R15.2 applies to the new entry.
@@ -292,7 +305,7 @@ Requirements:
   | `approved`, stamped | none | Terminal |
   | `voided` | none | Terminal |
 
-- R10.15 Optimistic locking. Every entry starts at `version = 1`, and every edit or transition increments it. The review UI captures `version` when it loads the entry (a `#[Locked]` Livewire property). Approve and return update the row only where `version` still matches. If it changed (for example, the owner edited `hours`, `task_id`, `work_date` or `note` while it was `pending`), the action is refused, the entry is left as it is, and the approver is asked to review it again.
+- R10.15 Optimistic locking. Every entry starts at `version = 1`, and every edit or transition increments it. The review UI captures `version` when it loads the entry (a `#[Locked]` Livewire property). Approve and Return each run in a database transaction that takes `lockForUpdate()` on the entry, then check `version === expectedVersion`; Return also checks `export_batch_id IS NULL`. If either check fails (for example, the owner edited `hours`, `task_id`, `work_date` or `note` while it was `pending`, or Finalise stamped the row), the action is refused, the entry is left as it is, and the approver is asked to review it again. Finalise's stamp also increments `version` (R16.8).
 
 Acceptance criteria:
 
@@ -310,6 +323,9 @@ Acceptance criteria:
 - `it('accepts an adjustment that brings the net to 0.00 hours')`: Given an exported 5.00h entry, an adjustment of -5.00h is saved.
 - `it('refuses an adjustment that takes the net below zero')`: Given an exported 5.00h entry, an adjustment of -5.25h is refused.
 - `it('refuses a zero-hour adjustment')`.
+- `it('copies overtime_request_id and the other parent columns onto an adjustment')`.
+- `it('refuses an adjustment without a note')`, for a missing and a blank note.
+- `it('ignores a tampered user_id on an adjustment')`: the saved row has the parent's `user_id`.
 - `it('refuses an adjustment of an adjustment')`.
 - `it('counts an adjustment in the period of the original work date')`.
 - `it('accepts a late adjustment on the original work date')`: an adjustment submitted in April for an exported 18 March 2026 entry is saved with `work_date` 2026-03-18.
@@ -325,6 +341,8 @@ Acceptance criteria:
   - `pending` to `approved` on an adjustment by its creator
 - `it('refuses an approval when the entry changed after the approver loaded it')`: load the review component on a `pending` 6h entry (`version = 1`), update the entry to 9h (`version = 2`), then call approve. The approval is refused and the entry stays `pending` at 9h.
 - `it('refuses a change that would take the net below zero')`: Given an exported 5.00h entry with pending adjustments of +3.00h and -7.00h, cancelling or returning the +3.00h one is refused.
+- `it('refuses a return from a screen loaded before finalise')`: the approver loads an approved entry at `version = 3`, Finalise bumps it to `4`, and Return with `expectedVersion = 3` is refused; the entry stays `approved` and stamped.
+- `it('locks the same time entry row in finalise and return')`: run on the production database engine, because SQLite (`:memory:`) ignores `lockForUpdate()` and would prove nothing.
 
 ### R11. Overtime requests
 
@@ -432,7 +450,7 @@ Requirements:
 - R16.5 Each finalisation is recorded as an export batch with the requester, the period end, the time and the row count.
 - R16.6 Format: CSV in the pilot (G3).
 - R16.7 A draft CSV download creates no batch, stamps nothing and locks nothing.
-- R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included.
+- R16.8 Finalise & Export Month runs in one database transaction with `lockForUpdate()`. It claims and stamps every approved time entry (adjustments included) and approved overtime record where `export_batch_id IS NULL` and `work_date <= period_end`, so late-approved entries from earlier months are included. It locks each row it claims with `lockForUpdate()`, then sets `export_batch_id = $batch->id` and `version = version + 1` on each time entry.
 - R16.9 **INTERIM (D29):** until Finance/Management confirms the fixed-fee billing schedule, fixed-fee `budget_periods` are held: never stamped, and their BHD project values are left out of the CSV (`budget_periods` has no `export_batch_id` column yet; it is added with the schedule). This is a shortfall against intent line 23, which has Finance export BHD project values monthly. Until then Finance takes fixed-fee project values from the project screen for invoicing.
 
 Acceptance criteria:
@@ -647,6 +665,7 @@ erDiagram
         decimal planned_hours "5,2"
         decimal amount_bhd "3 dp, nullable"
         string status "requested, billed, absorbed, refused, deferred"
+        timestamp refused_at "nullable, set on refusal or client decline"
         bigint budget_period_id FK "nullable, set when billed"
         bigint deferred_to_project_id FK "nullable"
         timestamp client_approved_at "nullable"
@@ -748,17 +767,19 @@ erDiagram
 Constraints the diagram does not show (enforced in the application and tested):
 
 - `time_entries.hours` > 0 for ordinary entries and != 0 for adjustments, within the hour granularity (D3).
+- `time_entries.note` is required on adjustments (R10.9).
 - `adjusts_time_entry_id` points only to an ordinary entry, and the net of an entry and its adjustments is never below zero (R10.9, R10.10).
 - `replaces_time_entry_id` is unique and points to a `voided` entry. There is no reverse column.
 - `created_by_user_id` is `NOT NULL` on every time entry: the logger on an ordinary entry, the creator on an adjustment (R10.13).
 - `time_entries.department_id` is set at creation by the source rules above and is never updated.
 - `version` is `unsignedInteger`, default 1, and is incremented on every edit or transition (R10.15).
-- A row with an `export_batch_id` is never changed (R10.6).
+- A row with an `export_batch_id` is never changed after it is stamped (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
 - `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
 - `budget_alerts`: at most one open (`cleared_at` null) warning per budget period.
 - `overtime_requests.approved_hours` is set only when status is approved.
 - `scope_changes.budget_period_id` is set only when status is billed.
+- `scope_changes.refused_at` is set exactly when status is `refused` (R6.8).
 - `INTERIM_SETTINGS` holds only the keys listed in section 1 and R22; there is no key for a rate, multiplier or pay value.
 - `INTERIM_SETTINGS` is a key-value table so that interim answers do not need schema changes. It is not a place to store pay rules.
 
@@ -896,7 +917,7 @@ Each action authorizes via policy before mutating state and validates input. No 
 - `RaiseOvertimeRequest`: creates a request (R11). Refuses a back-dated `work_date` (R11.2).
 - `EndorseOvertimeRequest`: endorse or decline with reason (R12).
 - `DecideOvertimeRequest`: approve (with approved hours) or reject, by Management (R13).
-- `CreateScopeChange`, `RecordClientApproval`, `DecideScopeChange`: R6.
+- `CreateScopeChange`, `RecordClientApproval`, `RecordClientDecline`, `DecideScopeChange`: R6.
 - `CreateTask`, `AssignTask`, `UpdateTaskStatus`, `AddTaskNote`: R7. `CreateTask` and `AssignTask` enforce R7.5.
 - `TransferUserDepartment`: Management, from the admin panel. Changes the department, unassigns tasks and notifies the old Team Lead (R7.6).
 - `SetBudgetPeriod`, `SetRetainerPolicy`: R5.
@@ -976,7 +997,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D8. Monthly BHD value for retainers.** The intent says "BHD project values and billable scope change amounts" are exported, but does not say a retainer has a monthly BHD value. Interim: optional per period, exported only when entered. **Blocks build** of the retainer BHD field and export (not Phase 2 margin).
 - **D9. One role per user. Resolved (2026-12-25).** One primary role in `users.role`, no `role_user` pivot. A project's Account Manager is a record relationship and may be a `management` user, who then approves its freelancer entries (R4.1, R10.3).
 - **D10. Enforcement of budget overrun.** The intent says the warning comes before an overrun and "passing 100% is the overrun itself". It does not say whether logging past the budget is blocked. Interim: warned, not blocked (R5.5). Needed: confirm.
-- **D11. Logging against a pending scope change.** Intent says the change is logged before work starts, but not what happens if work is logged first. Interim: refuse (R6, last criterion). **Blocks build** of R6 enforcement. Needs a decision.
+- **D11. Logging against a pending scope change. Resolved (2026-12-25).** Allowed, with a warning to decision-makers (R6.7). After a refusal, only work dated on or before the refusal date can be logged (R6.8). Tasks keep their statuses (`todo`, `in_progress`, `blocked`, `done`).
 - **D12. Timezone and week. Resolved (2026-12-25).** `config/app.php` `timezone` will be set to `Asia/Bahrain` (Option A; not changed yet). Stored timestamps, `today()`, the Sunday to Saturday approval week and export cutoffs all use it. Safe because Bahrain has no daylight saving time and there is no existing data. What this gives up: stored database timestamps are Bahrain local time (UTC+3), not UTC, which matters if an external system ever reads the database directly.
 - **D13. Re-raising the 75% warning** after usage drops and rises again. Interim: re-raised once it has been cleared (R9.2).
 - **D14. Warning channel.** Intent does not say how warnings reach people. Interim: in-app dashboard only.
