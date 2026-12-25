@@ -1,6 +1,6 @@
 # Intent: Smart Platform
 
-Status: draft from stakeholder interview, 2026-12-25. Overtime section updated the same day. Awaiting review.
+Status: Approved, 2026-12-25. Based on a stakeholder interview the same day.
 
 This document says what the platform is for and why. It contains no design. The only settled overtime rules are those under [Confirmed overtime policy](#confirmed-overtime-policy). Every other overtime or pay rule is listed under [Open questions](#open-questions) until HR/Management confirms it.
 
