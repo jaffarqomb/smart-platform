@@ -198,8 +198,12 @@ Intent: Time logging and approval; Project tracking step 3.
 Requirements:
 
 - R8.1 Each time entry is for one task, one work date, and one number of hours. An ordinary entry has `hours > 0`; only an adjustment entry (R10.9) may be negative.
-- R8.2 Entries are logged daily. Entries may be logged for the day or earlier days within the current approval week, which runs Sunday through Saturday in `Asia/Bahrain` (D1, D12; Gap, D4 for back-dating limits).
-- R8.3 A logged entry counts toward the 75% warning immediately, before approval.
+- R8.2 Entries are logged daily. Weeks run Sunday through Saturday in `Asia/Bahrain` (D1, D12). The `work_date` window depends on where the entry is in its life:
+  - **New ordinary entry** (`adjusts_time_entry_id` and `replaces_time_entry_id` both null): `current_week_start <= work_date <= today()`.
+  - **Resubmitting a returned ordinary entry** (same record, `returned` to `pending`): `task_id` cannot change; hours (R8) and note can. `work_date` may stay or move within the entry's original week: `original_week_start <= work_date <= min(original_week_end, today())`.
+  - **Void & Replace** (`replaces_time_entry_id` set): `work_date` is within the voided entry's original week and `<= today()` (R10.12).
+  - **Adjustment** (`adjusts_time_entry_id` set): exempt from the current week; `adjustment.work_date === parent.work_date`.
+- R8.3 A logged entry counts toward the 75% warning immediately, before approval. A `voided` entry counts toward nothing.
 - R8.4 Creatives log to tasks assigned to them or to their department (Gap, D4). Freelancers log only to their own tasks. Team Leads and Account Managers log to tasks assigned to them.
 - R8.5 Hour granularity is a configuration value (Gap, D3). The default in the build is 0.25 hours.
 
@@ -210,6 +214,12 @@ Acceptance criteria:
 - `it('refuses a Freelancer time entry on a task that is not theirs')`.
 - `it('refuses a negative or zero hour value on an ordinary entry')`: adjustment entries follow R10.9 and R10.10 instead.
 - `it('dates a new entry by the Bahrain day and week')`: Given `$this->travelTo('2026-12-26 22:00:00 UTC')`, when a Creative opens the time log, then the default `work_date` is Sunday `2026-12-27` and it belongs to the Sunday to Saturday approval week that starts that day. That instant is Saturday 22:00 UTC and Sunday 01:00 in Bahrain. Run it once under `UTC` first: it should fail, which shows it tests the timezone and not date arithmetic.
+- `it('refuses a future work date on a new ordinary entry')`: on a Sunday, logging the coming Thursday is refused.
+- `it('refuses a new ordinary entry outside the current week')`: in April, logging 18 March is refused.
+- `it('limits resubmission of a returned entry to its original week')`: Given an entry for Thursday 2026-12-24, returned on Sunday 2026-12-27, resubmitting with 2026-12-24 or 2026-12-23 is accepted; 2026-12-16 and 2026-12-28 are refused.
+- `it('refuses a task change on resubmission')`.
+- `it('voids and replaces a returned entry logged to the wrong task')`: Given that returned entry, Void & Replace marks the old row `voided`, removes its hours from budget and 75% totals, and creates a `pending` row on the correct task for 2026-12-24 with `replaces_time_entry_id` set.
+- `it('refuses a second replacement or a resubmission of a voided entry')`.
 
 ### R9. The 75% hour-budget warning
 
@@ -248,12 +258,14 @@ Requirements:
 - R10.3 Freelancers' entries are approved by the Account Manager of the project the task belongs to.
 - R10.4 Team Leads' and Account Managers' entries are approved by Management.
 - R10.5 Approvers cannot approve their own entries.
-- R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger re-enters it. Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. The lock comes from the stamp, not from the calendar month ending (D2).
+- R10.6 An approved entry is locked for the logger. Before export finalisation, its approver can return it with a reason, and the logger resubmits it (R8.2) or uses Void & Replace (R10.12). Once it is stamped with an `export_batch_id` it is permanently immutable: no edit, return or delete. The lock comes from the stamp, not from the calendar month ending (D2).
 - R10.7 Finance/HR cannot edit any entry (intent).
 - R10.8 Finance/HR sees approved hours only. Pending or returned entries are never shown to them.
-- R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment. Its hours are not zero (`hours != 0`).
-- R10.10 An adjustment is saved inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `original_hours + sum(existing adjustments) + new_adjustment >= 0`.
+- R10.9 A correction after export is a new, append-only adjustment entry whose `adjusts_time_entry_id` points to an ordinary entry, never to another adjustment (the parent has `adjusts_time_entry_id` null). The original logger or their approver may create it. Its hours are not zero (`hours != 0`).
+- R10.10 An adjustment is saved, or resubmitted after a return, inside a database transaction that takes `lockForUpdate()` on the parent entry and enforces `parent.hours + sum(approved and pending adjustments of the parent) + new_adjustment.hours >= 0`. Voided and rejected adjustments are not counted.
 - R10.11 An adjustment takes the original entry's `work_date`, so it counts against that project or retainer period: the 75% state is recalculated (R9.2) and roll-over is updated if enabled. Finance receives it in the next unfinalised export batch.
+- R10.12 Void & Replace applies to a returned ordinary entry logged to the wrong task. The logger runs it in one transaction with `lockForUpdate()` on the returned entry. The old entry becomes `voided`, which is final: it is excluded from budget totals, 75% warnings, edits, resubmission, approval and export. A new ordinary `pending` entry is created with `replaces_time_entry_id` pointing to it, with the corrected task, hours and note (R8.2). R15.2 applies to the new entry.
+- R10.13 Nobody may approve an adjustment they created (`approved_by_user_id !== created_by_user_id`), whoever's entry it adjusts. If the logger created it, their normal approver approves (R10.2 to R10.4). If a Team Lead or Account Manager created it, Management approves. If a Management user created it, a different Management user approves.
 
 Acceptance criteria:
 
@@ -269,6 +281,9 @@ Acceptance criteria:
 - `it('refuses a zero-hour adjustment')`.
 - `it('refuses an adjustment of an adjustment')`.
 - `it('counts an adjustment in the period of the original work date')`.
+- `it('accepts a late adjustment on the original work date')`: an adjustment submitted in April for an exported 18 March 2026 entry is saved with `work_date` 2026-03-18.
+- `it('includes pending adjustments in the net-hours check')`: Given an exported 5.00h entry, two pending negative adjustments are summed: a net of 0.00h is accepted and a total of -5.25h is refused.
+- `it('refuses a Team Lead approving an adjustment they created')`: Given a Team Lead's adjustment on Ahmed's entry, the Team Lead is refused and Management can approve it.
 - `it('shows Finance/HR no entry that is not approved')`.
 
 ### R11. Overtime requests
@@ -530,6 +545,8 @@ erDiagram
     EXPORT_BATCHES |o--o{ TIME_ENTRIES : "locks"
     EXPORT_BATCHES |o--o{ OVERTIME_REQUESTS : "locks"
     TIME_ENTRIES |o--o{ TIME_ENTRIES : "adjusts"
+    TIME_ENTRIES |o--o| TIME_ENTRIES : "replaces"
+    USERS |o--o{ TIME_ENTRIES : "creates (created_by)"
     USERS ||--o{ AUDIT_EVENTS : "acts"
 
     USERS {
@@ -614,11 +631,13 @@ erDiagram
         bigint user_id FK
         bigint overtime_request_id FK "nullable"
         bigint adjusts_time_entry_id FK "nullable, set on adjustments only"
+        bigint replaces_time_entry_id FK,UK "nullable, unique, set on replacements only"
+        bigint created_by_user_id FK "nullable, required on adjustments"
         bigint export_batch_id FK "nullable"
         date work_date
         decimal hours "4,2"
         string note "nullable"
-        string status "logged, approved, returned"
+        string status "pending, approved, returned, voided"
         bigint approved_by_user_id FK "nullable"
         timestamp approved_at "nullable"
         string return_reason "nullable"
@@ -680,6 +699,8 @@ Constraints the diagram does not show (enforced in the application and tested):
 
 - `time_entries.hours` > 0 for ordinary entries and != 0 for adjustments, within the hour granularity (D3).
 - `adjusts_time_entry_id` points only to an ordinary entry, and the net of an entry and its adjustments is never below zero (R10.9, R10.10).
+- `replaces_time_entry_id` is unique and points to a `voided` entry. There is no reverse column.
+- `created_by_user_id` is set on every adjustment, so R10.13 can be enforced.
 - A row with an `export_batch_id` is never changed (R10.6).
 - A time entry linked to an overtime request must have a task on the request's project (R15.2).
 - `budget_periods`: one period per calendar month for retainers, unique on (project, period_start).
@@ -730,7 +751,7 @@ Legend: **A** = all records; **O** = own records (the actor's project, the actor
 Notes on the matrix:
 
 - Management is the only role with **A** on overtime decisions and scope change decisions.
-- "Approved only" for Finance/HR means no row in any Finance screen or export can be pending, returned, rejected or held (R10.8, R14.4, R16.3).
+- "Approved only" for Finance/HR means no row in any Finance screen or export can be pending, returned, voided, rejected or held (R10.8, R14.4, R16.3).
 - Management logging time (D22) is open; the matrix allows it only if the user also holds a logging role, which the one-role rule (D9) forbids. The Management row is therefore "Gap".
 - A Team Lead who is also a Creative is not in scope (one role per user, D9).
 
@@ -738,7 +759,7 @@ Notes on the matrix:
 
 - `ProjectPolicy::view`: Management, Finance/HR: any project. Account Manager: any project (they may see hours and budgets of other Account Managers' projects; BHD is governed separately). Team Lead: a project where at least one task belongs to their department. Creative: a project where at least one task is assigned to them or their department. Freelancer: a project where they hold at least one task, shown with name only.
 - `ProjectPolicy::viewBhd`: Management, Finance/HR, or the project's Account Manager. No other role.
-- `TimeEntryPolicy::approve`: the entry's user is in the approver's scope (Creative in the Team Lead's department; Freelancer on the Account Manager's project; Team Lead or Account Manager on Management) and the approver is not the entry's logger.
+- `TimeEntryPolicy::approve`: the entry's user is in the approver's scope (Creative in the Team Lead's department; Freelancer on the Account Manager's project; Team Lead or Account Manager on Management) and the approver is not the entry's logger. An adjustment is also refused to its creator, and routes as in R10.13.
 - `OvertimeRequestPolicy::endorse`: the actor is the Team Lead of the requester's department, and no decision exists.
 - `OvertimeRequestPolicy::decide`: actor is Management, and the request is pending or held.
 - `ScopeChangePolicy::decide`: actor is Management.
@@ -759,7 +780,7 @@ The intent is for one agency and no use by another agency (Not planned: multiple
 
 Isolation boundaries by role:
 
-- Finance/HR is isolated from every pending, returned, rejected or held row, and from every task and draft discussion (intent, Finance row "must not see").
+- Finance/HR is isolated from every pending, returned, voided, rejected or held row, and from every task and draft discussion (intent, Finance row "must not see").
 - Team Leads are isolated to their department's people and tasks, and see project-level consumption only as a rounded percentage.
 - Creatives are isolated from colleagues' individual hours and overtime, the 75% warning, and every BHD figure.
 - Freelancers are isolated to their own tasks and their own entries, with no project totals.
@@ -816,6 +837,8 @@ Each action authorizes via policy before mutating state and validates input. No 
 
 - `LogTimeEntry`: save a time entry (task, work date, hours, note). Authorized by TimeEntryPolicy::create. Returns the new hours and whether a warning was raised.
 - `ApproveTimeEntry`, `ReturnTimeEntry`: per entry, by the approver (R10). Return requires a reason.
+- `ResubmitTimeEntry`, `VoidAndReplaceTimeEntry`: the logger, on a returned entry (R8.2, R10.12).
+- `CreateAdjustment`: the logger or their approver (R10.9, R10.10).
 - `RaiseOvertimeRequest`: creates a request (R11). Sets after-the-fact automatically from the work date.
 - `EndorseOvertimeRequest`: endorse or decline with reason (R12).
 - `DecideOvertimeRequest`: approve (with approved hours) or reject, by Management (R13).
@@ -888,9 +911,9 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 **Blocks build** marks items the build cannot start without.
 
 - **D1. Weekly approval unit. Resolved (2026-12-25),** confirmed by Management/HR. The approval week runs Sunday through Saturday, matching the Sunday to Thursday workweek and the Friday and Saturday weekend. Friday and Saturday hours belong to the week that just ended. Approval stays per entry.
-- **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; exported entries are immutable and are corrected by adjustment entries (R10.6, R10.9 to R10.11). Still open: who may create an adjustment and whether it needs approval. Until it is approved it is not exported (R16.8).
+- **D2. Edits to approved entries. Resolved (2026-12-25).** Locked for the logger; the approver may return them before export finalisation; a returned entry is resubmitted or voided and replaced. Exported entries are immutable and are corrected by adjustments, created by the logger or their approver and never approved by their creator (R10.6, R10.9 to R10.13).
 - **D3. Hour granularity.** Interim default 0.25 hours (R8.5). Needed: the real granularity or whether minutes are used. **Blocks build** of the time log input.
-- **D4. Back-dating limits and creative task scope.** Interim: entries allowed in the current approval week, and creatives log only to tasks assigned to them or their department (R8.2, R8.4). Needed: the limit on how far back, and whether creatives may log to any task on a project they work on. **Blocks build** of the time log validation.
+- **D4. Creative task scope.** Back-dating is settled by R8.2. Interim: creatives log only to tasks assigned to them or their department (R8.4). Needed: whether creatives may log to any task on a project they work on. **Blocks build** of the time log validation.
 - **D5. Department tasks.** A task assigned to a department can be picked up by a person. Needed: whether the pick-up is a claim, and whether it is recorded. Interim: the task keeps both fields and the assignee wins when set.
 - **D6. People in more than one department.** Interim: one department per person.
 - **D7. Freelancer department.** Interim: no department. Needed: whether freelancers belong to a department for any reason (intent silent).
