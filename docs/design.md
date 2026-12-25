@@ -88,13 +88,13 @@ Intent: Users and roles; Finance/HR needs exports; Management needs reference da
 
 Requirements:
 
-- R2.1 The Filament panel at `/admin` is available only to Management and Finance/HR. Other roles are refused, and they reach the daily-work screens instead.
+- R2.1 Only `management` may access the Filament panel at `/admin` (`canAccessPanel`). `account_manager`, `team_lead`, `creative`, `finance_hr` and `freelancer` are refused with `403` and use the daily-work screens. Finance/HR is view and export only (intent), and works from `/exports/monthly`.
 - R2.2 The panel gate is an explicit rule on the user model, not an accident of the default.
 
 Acceptance criteria:
 
-- `it('lets Management and Finance/HR into the admin panel')`.
-- `it('refuses Creatives, Freelancers, Team Leads and Account Managers at the admin panel')`.
+- `it('lets Management into the admin panel')`.
+- `it('refuses Account Managers, Team Leads, Creatives, Finance/HR and Freelancers at the admin panel with 403')`.
 
 ### R3. Departments and team membership
 
@@ -846,7 +846,7 @@ Legend: **A** = all records; **O** = own records (the actor's project, the actor
 | See workload view | A | Gap D20 | Dept | — | — | — |
 | Export monthly file | A | — | — | — | A | — |
 | Manage users, departments, interim settings | A | — | — | — | — | — |
-| Admin panel (`/admin`) | Yes | — | — | — | Yes | — |
+| Admin panel (`/admin`) | Yes | — | — | — | — | — |
 | See audit events | A | — | — | — | — | — |
 
 Notes on the matrix:
@@ -899,8 +899,8 @@ Known residual risks (to be reviewed in the security pass):
 
 ## 6. Filament panel and existing auth
 
-- The existing admin panel at `/admin` is kept for Management and Finance/HR only (R2). It holds reference data (users, departments, clients, projects, interim settings, monthly export, audit view). Daily work is in Livewire, not Filament.
-- `User` must implement the Filament panel-access rule so that only Management and Finance/HR pass. Without it, every authenticated user can open `/admin` (C3).
+- The existing admin panel at `/admin` is kept for `management` only (R2). It holds reference data (users, departments, clients, projects, interim settings, monthly export, audit view). Daily work is in Livewire, not Filament.
+- `User` must implement the Filament panel-access rule (`canAccessPanel`) so that only `management` passes; every other role, `finance_hr` included, gets `403`. Without it, every authenticated user can open `/admin` (C3).
 - The panel's own `->login()` and the Fortify login both exist. The design requires one login path with two-factor challenge in front of both (Gap D16). The panel's login must not bypass Fortify's two-factor step.
 
 ---
@@ -933,7 +933,7 @@ All routes use the existing `auth` and `verified` middleware. Each route is also
 | `/exports/monthly` | Livewire page with month input | Management, Finance/HR | Choose month, see row count, generate |
 | `/exports/monthly/{month}/preview` | HTTP file download | Management, Finance/HR | Draft preview of unfinalised rows (policy-checked, not stored) |
 | `GET /exports/batches/{exportBatch}/download` | HTTP file download | Management, Finance/HR | Stream the frozen CSV of a finalised batch (`ExportBatchPolicy::download`) |
-| `/admin` | Filament panel, existing | Management, Finance/HR (R2) | Reference data, users, departments, clients, interim settings, audit view |
+| `/admin` | Filament panel, existing | Management (R2) | Reference data, users, departments, clients, interim settings, audit view |
 
 ### 7.3 Livewire actions (server-side, validated and authorized)
 
@@ -987,7 +987,7 @@ Responsive: every screen works at a narrow width (R21). Flux `sidebar` collapses
 | S20 | Overtime totals | Management | Overtime hours by person and by project | `table`, `progress` | No BHD, no cost (R20) |
 | S21 | Workload view | Management (all), TL (dept) | Planned hours per person across active projects, logged hours | `table`, `progress` | No overload warnings in pilot |
 | S22 | Monthly export | Management, Finance/HR | Month picker, row count, draft preview download, Finalise & Export Month, batch history with per-batch download | `input type=date`, `table`, `button`, `toast` | Shows only approved rows; no fixed-fee BHD values (R16.9). Banner: "NOTE: Overtime requests and overtime-linked time entries are excluded from this file pending HR/Management confirmation." |
-| S23 | Admin panel (Filament) | Management, Finance/HR | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
+| S23 | Admin panel (Filament) | Management | Users, departments, clients, interim settings, audit events | Filament resources and pages | Policy-gated (section 6) |
 | S24 | Warnings on dashboard | Per R9 | Budget warnings (dismissible per session, not per record) | `callout`, `badge`, `toast` | In-app only (D14) |
 
 ---
