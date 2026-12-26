@@ -69,7 +69,8 @@ class extends Component {
 
     public function save(): void
     {
-        $budgetModel = BudgetModel::tryFrom((string) ($this->form['budget_model'] ?? ''));
+        $chosenModel = $this->form['budget_model'] ?? null;
+        $budgetModel = is_string($chosenModel) ? BudgetModel::tryFrom($chosenModel) : null;
         $input = $budgetModel === null ? $this->form : BudgetPeriodInput::withoutInapplicableFields($this->form, $budgetModel);
 
         try {

@@ -194,3 +194,20 @@ it('passes roll-over on when its expiry falls later in the receiving month', fun
 
     expect(($this->budget)()->forPeriod($february))->toBe('50.00');
 });
+
+it('expires unused hours when the retainer missed a month in between', function () {
+    periodFor($this->retainer, '2026-12-01', ['base_hours' => '40.00', 'unused_hours_policy' => UnusedHoursPolicy::RollOver]);
+    $april = periodFor($this->retainer, '2027-04-01', ['base_hours' => '40.00', 'unused_hours_policy' => UnusedHoursPolicy::RollOver]);
+    $may = periodFor($this->retainer, '2027-05-01', ['base_hours' => '40.00']);
+
+    // December's hours do not reach April. April's own hours still roll into May.
+    expect(($this->budget)()->forPeriod($april))->toBe('40.00')
+        ->and(($this->budget)()->forPeriod($may))->toBe('80.00');
+});
+
+it('passes unused hours on from December to January', function () {
+    periodFor($this->retainer, '2026-12-01', ['base_hours' => '10.00', 'unused_hours_policy' => UnusedHoursPolicy::RollOver]);
+    $january = periodFor($this->retainer, '2027-01-01', ['base_hours' => '40.00']);
+
+    expect(($this->budget)()->forPeriod($january))->toBe('50.00');
+});

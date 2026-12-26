@@ -53,7 +53,7 @@ class EffectiveHourBudget
      */
     private function rolledOverInto(BudgetPeriod $period): string
     {
-        $earlier = $this->earlierPeriod($period);
+        $earlier = $this->previousMonthPeriod($period);
 
         if ($earlier?->unused_hours_policy !== UnusedHoursPolicy::RollOver) {
             return '0.00';
@@ -77,12 +77,14 @@ class EffectiveHourBudget
         return $unused;
     }
 
-    private function earlierPeriod(BudgetPeriod $period): ?BudgetPeriod
+    /**
+     * Only the calendar month directly before. Unused hours expire when a paused retainer missed a month (R5.5, D34).
+     */
+    private function previousMonthPeriod(BudgetPeriod $period): ?BudgetPeriod
     {
         return BudgetPeriod::query()
             ->where('project_id', $period->project_id)
-            ->whereDate('period_start', '<', $period->period_start->toDateString())
-            ->orderByDesc('period_start')
+            ->whereDate('period_start', $period->period_start->copy()->subMonthNoOverflow()->toDateString())
             ->first();
     }
 }

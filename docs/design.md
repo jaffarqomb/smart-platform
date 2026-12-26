@@ -146,8 +146,8 @@ Requirements:
 - R5.2 A period holds the base hour budget and, for a fixed-fee project, the BHD value. For a retainer, a monthly BHD value is recorded only if the Account Manager enters one (D8).
 - R5.3 For a retainer, the Account Manager chooses what happens to unused hours: expire at month-end (default) or roll over, with an optional cap in hours or an optional expiry date.
 - R5.4 Going over a period's hours requires a scope change (R6).
-- R5.5 A budget period's **effective hour budget** is `base_hours` + rolled-over hours carried into the period + the hours of billed scope changes assigned to it. Rolled-over hours are zero for a fixed-fee project and for a retainer whose unused hours expire. It is computed, not stored. Every requirement uses this one effective hour budget for percentages and the 75% warning. Its formula is chosen by the setting `retainer_warning_basis`, labelled on screen as interim while Q29 is open: `total_with_rollover` (default) is the sum above; `month_only`, if Management chooses it, leaves the rolled-over hours out.
-- R5.6 A fixed-fee project's period is created with the project. For an active retainer, a daily scheduled task creates the current month's period if it is missing, copying `base_hours` and the unused-hours settings from the previous month. `value_bhd` is left empty for the Account Manager to enter (D8, D32).
+- R5.5 A budget period's **effective hour budget** is `base_hours` + rolled-over hours carried into the period + the hours of billed scope changes assigned to it. Rolled-over hours are zero for a fixed-fee project and for a retainer whose unused hours expire. Hours roll over only from the calendar month directly before: if a paused retainer missed a month, its earlier unused hours expire (D34). It is computed, not stored. Every requirement uses this one effective hour budget for percentages and the 75% warning. Its formula is chosen by the setting `retainer_warning_basis`, labelled on screen as interim while Q29 is open: `total_with_rollover` (default) is the sum above; `month_only`, if Management chooses it, leaves the rolled-over hours out.
+- R5.6 A fixed-fee project's period is created with the project. For an active retainer, a daily scheduled task creates the current month's period if it is missing, copying `base_hours` and the unused-hours settings from the latest earlier period. Months missed while a retainer was paused are not created afterwards. `value_bhd` is left empty for the Account Manager to enter (D8, D32).
 
 Acceptance criteria:
 
@@ -155,6 +155,7 @@ Acceptance criteria:
 - `it('creates the next retainer month once, copying hours but not the BHD value')`: running the task twice creates one period.
 - `it('defaults a retainer to expiring unused hours at month-end')`.
 - `it('applies a roll-over cap when one is set')`.
+- `it('expires unused hours when the retainer missed a month in between')`.
 - `it('computes the effective hour budget as base plus rolled-over plus billed scope change hours')`: 40h base, 10h rolled over and 10h billed give 60h, and the warning is raised at 45h.
 - `it('leaves rolled-over hours out when the retainer warning basis is month_only')`: the same period gives 50h.
 - `it('does not let a logged hour above the budget through without a scope change')`: Given a period at its budget, when a Creative logs more hours to it, then the entry is saved and the period is flagged for a scope change request (the platform warns, it does not block; see D10).
@@ -1071,6 +1072,7 @@ The intent's question numbers are kept. New design questions use the prefix **D*
 - **D31. Production database. Resolved,** approved by the project owner (2026-12-25): MySQL 8. The project runs on SQLite, which ignores `lockForUpdate()`, so the locks in R10 and R16 need another engine in production. The locking tests run on MySQL.
 - **D32. Next retainer month.** The intent does not say who opens each month. Default approved by the project owner (2026-12-25): R5.6.
 - **D33. Full-time status.** The confirmed policy depends on it, but no field recorded it. Default approved by the project owner (2026-12-25): `users.is_full_time`, set by Management.
+- **D34. Unused hours after a pause. Resolved,** decided by the project owner (2026-12-26): when a retainer is paused long enough to miss a calendar month, its unused hours from before the pause expire, even if they are set to roll over (R5.5).
 
 ### 9.3 Assumptions made
 
@@ -1114,7 +1116,7 @@ Approved by the project owner on 2026-12-25. These settle the matching D items i
 | D28 | Audit records are kept indefinitely. |
 | D32, D33 | As described in 9.2 (next retainer month; full-time status). |
 
-D8, D16, D17, D18, D23, D27 and D31 are recorded as resolved in 9.2. Q30 is resolved under D3: real minutes are stored alongside rounded hours, and pay uses the real minutes.
+D8, D16, D17, D18, D23, D27, D31 and D34 are recorded as resolved in 9.2. Q30 is resolved under D3: real minutes are stored alongside rounded hours, and pay uses the real minutes.
 
 **For HR, Management or Finance.** Nothing here is answered by this design: Q2, Q4, Q5, Q7, Q8, Q29, D2 (open part), D19, D29 and D30. Each has an interim behaviour, so none of them stops the build.
 

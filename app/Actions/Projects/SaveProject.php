@@ -239,7 +239,9 @@ class SaveProject
 
     private function budgetModelOf(array $input): BudgetModel
     {
-        return BudgetModel::tryFrom((string) ($input['budget_model'] ?? '')) ?? BudgetModel::FixedFee;
+        $value = $input['budget_model'] ?? null;
+
+        return (is_string($value) ? BudgetModel::tryFrom($value) : null) ?? BudgetModel::FixedFee;
     }
 
     private function blankToNull(mixed $value): mixed

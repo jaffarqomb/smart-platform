@@ -37,7 +37,9 @@ class BudgetPeriodInput
      */
     public static function validate(array $input, BudgetModel $budgetModel): array
     {
-        $blanksAsNull = array_map(fn (mixed $value): mixed => $value === '' ? null : $value, $input);
+        // A trailing line break passes the numeric rules but makes bcadd() throw, so white space goes first.
+        $trimmed = array_map(fn (mixed $value): mixed => is_string($value) ? trim($value) : $value, $input);
+        $blanksAsNull = array_map(fn (mixed $value): mixed => $value === '' ? null : $value, $trimmed);
         $rollOver = UnusedHoursPolicy::RollOver->value;
 
         $validated = Validator::make($blanksAsNull, [

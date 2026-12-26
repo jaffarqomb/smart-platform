@@ -62,7 +62,7 @@ it('creates only the current month after a gap, copying hours from the latest ea
 
     $this->artisan('retainers:create-monthly-periods')->assertSuccessful();
 
-    // No backfill for January to March (open question against R5.1), and April copies December's 40h, not November's 55h.
+    // No backfill for January to March (D34), and April copies December's 40h, not November's 55h.
     expect($this->retainer->budgetPeriods()->orderBy('period_start')->pluck('period_start')->map->toDateString()->all())
         ->toBe(['2026-11-01', '2026-12-01', '2027-04-01'])
         ->and($this->retainer->budgetPeriods()->whereDate('period_start', '2027-04-01')->sole())

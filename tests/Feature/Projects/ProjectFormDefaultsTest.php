@@ -190,3 +190,63 @@ it('shows a budget model refusal on the project page, where the form does not re
 
     expect($component->html())->toContain('The budget model cannot change after a project is created.');
 });
+
+it('says on the project page that rolled-over hours are not final while used hours are not tracked', function (UnusedHoursPolicy $policy, bool $shown) {
+    $project = Project::factory()->retainer()->create(['client_id' => $this->client->id, 'account_manager_user_id' => $this->owner->id]);
+    BudgetPeriod::factory()->create(['project_id' => $project->id, 'period_start' => '2026-12-01', 'period_end' => '2026-12-31', 'unused_hours_policy' => $policy]);
+
+    $html = Livewire::actingAs($this->owner)->test('pages::projects.show', ['project' => $project->id])->html();
+
+    expect(str_contains($html, 'Used hours are not tracked yet'))->toBe($shown);
+})->with([
+    'roll over' => [UnusedHoursPolicy::RollOver, true],
+    'expire' => [UnusedHoursPolicy::Expire, false],
+]);
+
+it('answers a tampered create form with a validation error, not a server error', function (string $field, mixed $value) {
+    Livewire::actingAs($this->owner)->test('pages::projects.create')
+        ->set('form.client_id', (string) $this->client->id)
+        ->set('form.name', 'Monthly social')
+        ->set('form.budget_model', BudgetModel::Retainer->value)
+        ->set('form.deadline', '2027-06-30')
+        ->set('form.base_hours', '40.00')
+        ->set("form.{$field}", $value)
+        ->call('save')
+        ->assertHasErrors([$field]);
+
+    expect(Project::query()->count())->toBe(0);
+})->with([
+    'budget model as a list' => ['budget_model', ['retainer']],
+    'policy as a list' => ['unused_hours_policy', ['roll_over']],
+    'hours as a list' => ['base_hours', ['40.00']],
+    'name as a list' => ['name', ['Monthly social']],
+    'client as a list' => ['client_id', ['1']],
+    'deadline as a list' => ['deadline', ['2027-06-30']],
+]);
+
+it('answers a tampered period form with a validation error, not a server error', function (mixed $form) {
+    $project = Project::factory()->retainer()->create(['client_id' => $this->client->id, 'account_manager_user_id' => $this->owner->id]);
+    $period = BudgetPeriod::factory()->create(['project_id' => $project->id, 'period_start' => '2026-12-01', 'period_end' => '2026-12-31', 'base_hours' => '40.00']);
+
+    Livewire::actingAs($this->owner)->test('pages::projects.show', ['project' => $project->id])
+        ->set("periodForms.{$period->id}", $form)
+        ->call('saveBudgetPeriod', $period->id)
+        ->assertHasErrors(['base_hours']);
+
+    expect($period->fresh()->base_hours)->toBe('40.00');
+})->with([
+    'text instead of a form' => ['tampered'],
+    'hours as a list' => [['base_hours' => ['40.00'], 'unused_hours_policy' => 'expire']],
+]);
+
+it('accepts hours with stray white space around them', function () {
+    $project = Project::factory()->retainer()->create(['client_id' => $this->client->id, 'account_manager_user_id' => $this->owner->id]);
+    $period = BudgetPeriod::factory()->create(['project_id' => $project->id, 'period_start' => '2026-12-01', 'period_end' => '2026-12-31', 'base_hours' => '40.00']);
+
+    Livewire::actingAs($this->owner)->test('pages::projects.show', ['project' => $project->id])
+        ->set("periodForms.{$period->id}.base_hours", "35\n")
+        ->call('saveBudgetPeriod', $period->id)
+        ->assertHasNoErrors();
+
+    expect($period->fresh()->base_hours)->toBe('35.00');
+});

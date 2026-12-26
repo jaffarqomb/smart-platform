@@ -71,7 +71,8 @@ class extends Component {
     {
         $project = $this->record();
         $period = $project->budgetPeriods()->whereKey($periodId)->firstOrFail();
-        $input = BudgetPeriodInput::withoutInapplicableFields($this->periodForms[$periodId] ?? [], $project->budget_model);
+        $form = $this->periodForms[$periodId] ?? [];
+        $input = BudgetPeriodInput::withoutInapplicableFields(is_array($form) ? $form : [], $project->budget_model);
 
         try {
             app(SaveBudgetPeriod::class)->update($period, $input, auth()->user());
@@ -251,6 +252,10 @@ class extends Component {
 
         <flux:card class="flex flex-col gap-4">
             <flux:heading size="lg">{{ __('Budget periods') }}</flux:heading>
+            {{-- shortcut: UsedHours returns zero, remove this note when step 6 counts logged hours --}}
+            @if ($canSeeHours && $periods->contains('policy', 'roll_over'))
+                <flux:text>{{ __('Used hours are not tracked yet. Rolled-over hours assume nothing was used, so effective hours may be too high.') }}</flux:text>
+            @endif
             <div class="overflow-x-auto">
                 <table class="w-full min-w-[32rem] text-sm">
                     <thead>
