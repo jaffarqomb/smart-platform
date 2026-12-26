@@ -913,7 +913,7 @@ Known residual risks (to be reviewed in the security pass):
 
 ## 6. Filament panel and existing auth
 
-- The existing admin panel at `/admin` is kept for `management` only (R2). It holds reference data (users, departments, clients, projects, interim settings, monthly export, audit view). Daily work is in Livewire, not Filament.
+- The existing admin panel at `/admin` is kept for `management` only (R2). It holds reference data (users, departments, clients, interim settings, audit view). Daily work is in Livewire, not Filament: projects (`/projects`) and the monthly export (`/exports/monthly`) are on the main site because other roles use them. The main menu links Management to the panel, and the panel menu links back to projects.
 - `User::canAccessPanel` lets only `management` pass; every other role, `finance_hr` included, gets `403` (C3, done on `feat/foundation-auth-timezone`, not merged yet).
 - The panel's own `->login()` is removed, so guests are sent to the Fortify login, which is the only login path (done on `feat/foundation-auth-timezone`, not merged yet). Two-factor is mandatory for Management (R1.5, D16).
 - By default Filament allows an action when the policy or policy method is missing. The panel therefore uses `->strictAuthorization()`, and `AuditEventPolicy` explicitly denies create, update and delete (R18.2).
