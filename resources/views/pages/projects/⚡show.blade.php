@@ -303,8 +303,8 @@ class extends Component {
                 <form wire:submit="saveBudgetPeriod({{ $period['id'] }})" class="flex w-full max-w-2xl flex-col gap-4">
                     <flux:card class="flex flex-col gap-4">
                         <flux:heading size="lg">{{ __('Edit period') }} {{ $period['start'] }} – {{ $period['end'] }}</flux:heading>
-                        <flux:input type="number" step="0.01" min="0" wire:model="periodForms.{{ $period['id'] }}.base_hours" :label="__('Base hours')" required />
-                        <flux:input type="number" step="0.001" min="0" wire:model="periodForms.{{ $period['id'] }}.value_bhd" :label="__('BHD value')" />
+                        <flux:input type="number" step="0.01" min="0" wire:model="periodForms.{{ $period['id'] }}.base_hours" :label="__('Base hours')" :description:trailing="$project->budget_model->value === 'retainer' ? __('Hours of team work you expect for this month.') : __('Hours of team work you expect for the whole project.')" required />
+                        <flux:input type="number" step="0.001" min="0" wire:model="periodForms.{{ $period['id'] }}.value_bhd" :label="__('BHD value')" :description:trailing="$project->budget_model->value === 'retainer' ? __('What the client pays for this month, in Bahraini dinars. Optional.') : __('What the client pays for the whole project, in Bahraini dinars.')" />
                         @if ($project->budget_model->value === 'retainer')
                             <flux:select wire:model.live="periodForms.{{ $period['id'] }}.unused_hours_policy" :label="__('Unused hours')">
                                 <flux:select.option value="expire">{{ __('Expire at month-end') }}</flux:select.option>

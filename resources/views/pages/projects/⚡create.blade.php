@@ -141,8 +141,8 @@ class extends Component {
 
         <flux:card class="flex flex-col gap-4">
             <flux:heading size="lg">{{ $form['budget_model'] === 'retainer' ? __('First month') : __('Budget') }}</flux:heading>
-            <flux:input type="number" step="0.01" min="0" wire:model="form.base_hours" :label="__('Planned hours')" required />
-            <flux:input type="number" step="0.001" min="0" wire:model="form.value_bhd" :label="__('BHD value')" :required="$form['budget_model'] === 'fixed_fee'" />
+            <flux:input type="number" step="0.01" min="0" wire:model="form.base_hours" :label="__('Planned hours')" :description:trailing="$form['budget_model'] === 'retainer' ? __('Hours of team work you expect for this month.') : __('Hours of team work you expect for the whole project.')" required />
+            <flux:input type="number" step="0.001" min="0" wire:model="form.value_bhd" :label="__('BHD value')" :description:trailing="$form['budget_model'] === 'retainer' ? __('What the client pays for this month, in Bahraini dinars. Optional.') : __('What the client pays for the whole project, in Bahraini dinars.')" :required="$form['budget_model'] === 'fixed_fee'" />
             @if ($form['budget_model'] === 'retainer')
                 <flux:select wire:model.live="form.unused_hours_policy" :label="__('Unused hours')">
                     <flux:select.option value="expire">{{ __('Expire at month-end') }}</flux:select.option>
