@@ -117,6 +117,18 @@ class extends Component {
 
         <flux:card class="flex flex-col gap-4">
             <flux:heading size="lg">{{ __('Project') }}</flux:heading>
+            @if ($this->clients === [])
+                <flux:callout variant="warning" icon="exclamation-triangle">
+                    <flux:callout.text>
+                        {{ __('No clients yet.') }}
+                        @can('create', Client::class)
+                            <flux:callout.link :href="route('filament.admin.resources.clients.create')">{{ __('Add a client first') }}</flux:callout.link>
+                        @else
+                            {{ __('Ask Management to add a client.') }}
+                        @endcan
+                    </flux:callout.text>
+                </flux:callout>
+            @endif
             <flux:select wire:model="form.client_id" :label="__('Client')" required>
                 <flux:select.option value="">{{ __('Choose a client') }}</flux:select.option>
                 @foreach ($this->clients as $client)

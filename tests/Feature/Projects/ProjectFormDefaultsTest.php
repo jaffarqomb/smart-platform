@@ -250,3 +250,27 @@ it('accepts hours with stray white space around them', function () {
 
     expect($period->fresh()->base_hours)->toBe('35.00');
 });
+
+it('links Management to the new client page when there are no clients', function () {
+    $this->client->delete();
+
+    Livewire::actingAs($this->management)->test('pages::projects.create')
+        ->assertSee('No clients yet.')
+        ->assertSee(route('filament.admin.resources.clients.create'))
+        ->assertDontSee('Ask Management to add a client.');
+});
+
+it('tells an Account Manager to ask Management when there are no clients, without a link they cannot open', function () {
+    $this->client->delete();
+
+    Livewire::actingAs($this->owner)->test('pages::projects.create')
+        ->assertSee('No clients yet.')
+        ->assertSee('Ask Management to add a client.')
+        ->assertDontSee(route('filament.admin.resources.clients.create'));
+});
+
+it('does not say there are no clients once one exists', function () {
+    Livewire::actingAs($this->management)->test('pages::projects.create')
+        ->assertOk()
+        ->assertDontSee('No clients yet.');
+});
