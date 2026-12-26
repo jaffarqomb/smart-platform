@@ -26,4 +26,20 @@ enum UserRole: string
     {
         return $this === self::Creative;
     }
+
+    /**
+     * Roles that see every project, its dates and its status (R4, section 4.1). Other roles get projects only from later steps.
+     */
+    public function seesEveryProject(): bool
+    {
+        return in_array($this, [self::Management, self::AccountManager, self::FinanceHr], true);
+    }
+
+    /**
+     * A project's Account Manager must hold one of these roles (D9).
+     */
+    public function canBeProjectAccountManager(): bool
+    {
+        return in_array($this, [self::Management, self::AccountManager], true);
+    }
 }

@@ -4,7 +4,7 @@ namespace App\Filament\Resources\Users\Pages;
 
 use App\Actions\Users\SaveUser;
 use App\Actions\Users\SendPasswordSetupLink;
-use App\Filament\Concerns\ReportsValidationOnForm;
+use App\Concerns\ReportsValidationOnForm;
 use App\Filament\Resources\Users\UserResource;
 use App\Models\User;
 use Filament\Notifications\Notification;
