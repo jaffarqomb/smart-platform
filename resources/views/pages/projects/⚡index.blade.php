@@ -29,9 +29,11 @@ class extends Component {
     #[Computed]
     public function projects(): LengthAwarePaginator
     {
+        $detailsVisible = $this->detailsVisible;
+
         $page = Project::query()
             ->visibleTo(auth()->user())
-            ->with(['client', 'accountManager'])
+            ->when($detailsVisible, fn ($query) => $query->with(['client', 'accountManager']))
             ->orderBy('name')
             ->paginate(25);
 
@@ -40,16 +42,19 @@ class extends Component {
         $bhdPeriods = $this->currentBhdPeriods($bhdProjects);
         $currentMonth = Date::now()->format('M Y');
 
-        return $page->through(function (Project $project) use ($bhdIds, $bhdPeriods, $currentMonth): array {
-            $row = [
-                'id' => $project->id,
-                'name' => $project->name,
-                'client' => $project->client->name,
-                'account_manager' => $project->accountManager->name,
-                'model' => $project->budget_model->value,
-                'deadline' => $project->deadline->toDateString(),
-                'status' => $project->status->value,
-            ];
+        return $page->through(function (Project $project) use ($bhdIds, $bhdPeriods, $currentMonth, $detailsVisible): array {
+            // Freelancers get the project name only (R17.5): the other columns are left out of the row.
+            $row = ['id' => $project->id, 'name' => $project->name];
+
+            if ($detailsVisible) {
+                $row += [
+                    'client' => $project->client->name,
+                    'account_manager' => $project->accountManager->name,
+                    'model' => $project->budget_model->value,
+                    'deadline' => $project->deadline->toDateString(),
+                    'status' => $project->status->value,
+                ];
+            }
 
             if (in_array($project->id, $bhdIds, true)) {
                 $row['bhd'] = $bhdPeriods->get($project->id)?->value_bhd;
@@ -61,6 +66,15 @@ class extends Component {
 
             return $row;
         });
+    }
+
+    /**
+     * Whether the viewer sees client, Account Manager, model, deadline and status (section 4.1).
+     */
+    #[Computed]
+    public function detailsVisible(): bool
+    {
+        return Gate::allows('viewDetails', Project::class);
     }
 
     /**
@@ -106,11 +120,13 @@ class extends Component {
                 <thead>
                     <tr class="border-b border-zinc-200 dark:border-zinc-700">
                         <th class="py-2 pe-4 text-start font-medium">{{ __('Project') }}</th>
-                        <th class="py-2 pe-4 text-start font-medium">{{ __('Client') }}</th>
-                        <th class="py-2 pe-4 text-start font-medium">{{ __('Account manager') }}</th>
-                        <th class="py-2 pe-4 text-start font-medium">{{ __('Budget') }}</th>
-                        <th class="py-2 pe-4 text-start font-medium">{{ __('Deadline') }}</th>
-                        <th class="py-2 pe-4 text-start font-medium">{{ __('Status') }}</th>
+                        @if ($this->detailsVisible)
+                            <th class="py-2 pe-4 text-start font-medium">{{ __('Client') }}</th>
+                            <th class="py-2 pe-4 text-start font-medium">{{ __('Account manager') }}</th>
+                            <th class="py-2 pe-4 text-start font-medium">{{ __('Budget') }}</th>
+                            <th class="py-2 pe-4 text-start font-medium">{{ __('Deadline') }}</th>
+                            <th class="py-2 pe-4 text-start font-medium">{{ __('Status') }}</th>
+                        @endif
                         @if ($this->projects->getCollection()->contains(fn (array $row): bool => array_key_exists('bhd', $row)))
                             <th class="py-2 pe-4 text-start font-medium">{{ __('BHD value') }}</th>
                         @endif
@@ -120,11 +136,13 @@ class extends Component {
                     @forelse ($this->projects as $row)
                         <tr class="border-b border-zinc-100 dark:border-zinc-800">
                             <td class="py-2 pe-4"><a class="underline" href="{{ route('projects.show', $row['id']) }}" wire:navigate>{{ $row['name'] }}</a></td>
-                            <td class="py-2 pe-4">{{ $row['client'] }}</td>
-                            <td class="py-2 pe-4">{{ $row['account_manager'] }}</td>
-                            <td class="py-2 pe-4">{{ $row['model'] === BudgetModel::Retainer->value ? __('Monthly retainer') : __('Fixed fee') }}</td>
-                            <td class="py-2 pe-4">{{ $row['deadline'] }}</td>
-                            <td class="py-2 pe-4"><flux:badge size="sm">{{ ucfirst($row['status']) }}</flux:badge></td>
+                            @if ($this->detailsVisible)
+                                <td class="py-2 pe-4">{{ $row['client'] }}</td>
+                                <td class="py-2 pe-4">{{ $row['account_manager'] }}</td>
+                                <td class="py-2 pe-4">{{ $row['model'] === BudgetModel::Retainer->value ? __('Monthly retainer') : __('Fixed fee') }}</td>
+                                <td class="py-2 pe-4">{{ $row['deadline'] }}</td>
+                                <td class="py-2 pe-4"><flux:badge size="sm">{{ ucfirst($row['status']) }}</flux:badge></td>
+                            @endif
                             @if (array_key_exists('bhd', $row))
                                 <td class="py-2 pe-4">
                                     {{ $row['bhd'] ?? __('Not entered') }}

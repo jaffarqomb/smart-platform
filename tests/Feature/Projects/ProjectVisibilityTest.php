@@ -121,8 +121,8 @@ it('refuses every direct Livewire call on the project page by a role that may no
     'other account manager (sees the project)' => ['otherAccountManager', 403],
     'finance (sees the project)' => ['finance', 403],
 ]);
-// Creative, Team Lead and Freelancer are not listed: they cannot open the page, so no save can be sent. ProjectPagesTest
-// "refuses a project and a period save by a former Account Manager who holds another role" proves the save is refused for them.
+// Creative, Team Lead and Freelancer are not listed: without a task on the project they cannot open the page, so no save can be
+// sent. ProjectPagesTest "refuses a project and a period save by a former Account Manager who holds another role" proves the save is refused for them.
 
 it('refuses a direct budget period save by a role that may not edit the project', function (string $who, int $status) {
     $period = BudgetPeriod::query()->where('project_id', $this->project->id)->sole();
@@ -143,7 +143,7 @@ it('refuses a direct budget period save by a role that may not edit the project'
     'other account manager (sees the project)' => ['otherAccountManager', 403],
     'finance (sees the project)' => ['finance', 403],
 ]);
-// Creative and Freelancer are not listed: they cannot open the page. ProjectPagesTest proves the save is refused for them.
+// Creative and Freelancer are not listed: without a task on the project they cannot open the page. ProjectPagesTest proves the save is refused for them.
 
 it('refuses a period id that belongs to another project', function () {
     $other = app(SaveProject::class)->create([
@@ -190,9 +190,10 @@ it('shows the projects link in the sidebar only to roles that may list projects'
     'management' => ['management', true],
     'account manager' => ['owner', true],
     'finance' => ['finance', true],
-    'creative' => ['creative', false],
-    'team lead' => ['teamLead', false],
-    'freelancer' => ['freelancer', false],
+    // Step 4: these roles open the list and see only the projects their tasks reach (section 4.2).
+    'creative' => ['creative', true],
+    'team lead' => ['teamLead', true],
+    'freelancer' => ['freelancer', true],
 ]);
 
 it('sends a guest to sign in for every project route', function () {

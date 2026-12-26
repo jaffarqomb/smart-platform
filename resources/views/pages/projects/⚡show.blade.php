@@ -89,17 +89,24 @@ class extends Component {
         $project = $this->record();
         $canSeeBhd = Gate::allows('viewBhd', $project);
         $canSeeHours = Gate::allows('viewHourBudget', $project);
+        $canEdit = Gate::allows('update', $project);
+        // A role that sees neither hours nor BHD gets no period rows at all (R17.4, S9).
+        $canSeePeriods = $canSeeBhd || $canSeeHours || $canEdit;
 
-        $periods = $project->budgetPeriods()
-            ->visibleTo(auth()->user())
-            ->orderBy('period_start')
-            ->get()
-            ->map(fn (BudgetPeriod $period): array => $this->periodRow($period, $canSeeBhd, $canSeeHours));
+        $periods = $canSeePeriods
+            ? $project->budgetPeriods()
+                ->visibleTo(auth()->user())
+                ->orderBy('period_start')
+                ->get()
+                ->map(fn (BudgetPeriod $period): array => $this->periodRow($period, $canSeeBhd, $canSeeHours))
+            : collect();
 
         return $this->view([
             'project' => $project,
             'periods' => $periods,
-            'canEdit' => Gate::allows('update', $project),
+            'canEdit' => $canEdit,
+            'canSeePeriods' => $canSeePeriods,
+            'canSeeDetails' => Gate::allows('viewDetails', $project),
             'canSeeBhd' => $canSeeBhd,
             'canSeeHours' => $canSeeHours,
             'clients' => Gate::allows('viewAny', Client::class) ? Client::query()->orderBy('name')->get(['id', 'name']) : collect(),
@@ -211,7 +218,9 @@ class extends Component {
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <flux:heading size="xl">{{ $project->name }}</flux:heading>
-                <flux:text>{{ $project->client->name }} · {{ $project->accountManager->name }}</flux:text>
+                @if ($canSeeDetails)
+                    <flux:text>{{ $project->client->name }} · {{ $project->accountManager->name }}</flux:text>
+                @endif
             </div>
             <flux:badge>{{ ucfirst($project->status->value) }}</flux:badge>
         </div>
@@ -250,6 +259,7 @@ class extends Component {
             </form>
         @endif
 
+        @if ($canSeePeriods)
         <flux:card class="flex flex-col gap-4">
             <flux:heading size="lg">{{ __('Budget periods') }}</flux:heading>
             {{-- shortcut: UsedHours returns zero, remove this note when step 6 counts logged hours --}}
@@ -297,6 +307,15 @@ class extends Component {
                 </table>
             </div>
         </flux:card>
+
+        @endif
+
+        @can('viewAny', \App\Models\Task::class)
+            <div class="flex w-full flex-col gap-4">
+                <flux:heading size="lg">{{ __('Tasks') }}</flux:heading>
+                <livewire:tasks.board :project-id="$project->id" :key="'board-'.$project->id" />
+            </div>
+        @endcan
 
         @if ($canEdit)
             @foreach ($periods as $period)

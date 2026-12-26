@@ -20,6 +20,11 @@
                             {{ __('Projects') }}
                         </flux:sidebar.item>
                     @endcan
+                    @if (in_array(auth()->user()->role, [\App\Enums\UserRole::Creative, \App\Enums\UserRole::Freelancer], true))
+                        <flux:sidebar.item icon="check-circle" :href="route('tasks.mine')" :current="request()->routeIs('tasks.mine')" wire:navigate>
+                            {{ __('My tasks') }}
+                        </flux:sidebar.item>
+                    @endif
                     @if (auth()->user()->canAccessPanel(\Filament\Facades\Filament::getPanel('admin')))
                         <flux:sidebar.item icon="shield-check" :href="route('filament.admin.pages.dashboard')">
                             {{ __('Admin') }}

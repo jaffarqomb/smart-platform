@@ -46,13 +46,39 @@ class Project extends Model
     }
 
     /**
-     * Projects the viewer may see. Step 4 adds task-based access for Team Leads, Creatives and Freelancers.
+     * Projects the viewer may see (section 4.2). Management, Account Managers and Finance/HR see every project. A Team Lead
+     * sees a project where their department has a task; a Creative one where a task is theirs or their department's; a
+     * Freelancer one where they hold a task (R17.5, A9).
      *
      * @param  Builder<Project>  $query
      */
     public function scopeVisibleTo(Builder $query, User $viewer): void
     {
         if ($viewer->role->seesEveryProject()) {
+            return;
+        }
+
+        if ($viewer->role === UserRole::TeamLead && $viewer->department_id !== null) {
+            $query->whereHas('tasks', fn (Builder $tasks) => $tasks->where('department_id', $viewer->department_id));
+
+            return;
+        }
+
+        if ($viewer->role === UserRole::Creative) {
+            $query->whereHas('tasks', fn (Builder $tasks) => $tasks->where(function (Builder $own) use ($viewer): void {
+                $own->where('assignee_user_id', $viewer->id);
+
+                if ($viewer->department_id !== null) {
+                    $own->orWhere('department_id', $viewer->department_id);
+                }
+            }));
+
+            return;
+        }
+
+        if ($viewer->role === UserRole::Freelancer) {
+            $query->whereHas('tasks', fn (Builder $tasks) => $tasks->where('assignee_user_id', $viewer->id));
+
             return;
         }
 
@@ -81,6 +107,14 @@ class Project extends Model
     public function accountManager(): BelongsTo
     {
         return $this->belongsTo(User::class, 'account_manager_user_id');
+    }
+
+    /**
+     * @return HasMany<Task, $this>
+     */
+    public function tasks(): HasMany
+    {
+        return $this->hasMany(Task::class);
     }
 
     /**

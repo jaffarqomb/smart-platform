@@ -87,6 +87,11 @@ class SaveUser
 
             $user->save();
 
+            // R7.6: any change of department, including one that removes it, is a transfer, in this same transaction.
+            if ($before['department_id'] !== null && $before['department_id'] !== $user->department_id) {
+                app(TransferUserDepartment::class)->handle($user, $before['department_id'], $actor);
+            }
+
             $changes = $this->changes($before, $this->snapshot($user));
             if ($changes !== []) {
                 AuditEvent::record($actor, 'user_updated', User::class, $user->id, ['changes' => $changes]);

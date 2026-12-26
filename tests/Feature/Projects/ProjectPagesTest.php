@@ -170,14 +170,19 @@ it('keeps the project list query count the same as projects are added', function
     expect($countQueries())->toBe($withTwoProjects);
 });
 
-it('refuses the project list to every role that cannot see every project', function (string $who) {
+// Step 4: these roles open the list. It holds only the projects their tasks reach, so a project they have no task on is absent.
+it('opens the project list to every role and hides projects without a task of theirs', function (string $who) {
+    ($this->fixedFeeProject)($this->owner, 'Spring campaign', '7391.625');
     $user = match ($who) {
         'creative' => User::factory()->create(['role' => UserRole::Creative, 'department_id' => Department::factory()->create()->id]),
         'team lead' => User::factory()->create(['role' => UserRole::TeamLead, 'department_id' => Department::factory()->create()->id]),
         'freelancer' => User::factory()->create(['role' => UserRole::Freelancer]),
     };
 
-    $this->actingAs($user)->get(route('projects.index'))->assertForbidden();
+    $response = $this->actingAs($user)->get(route('projects.index'));
+
+    $response->assertOk();
+    expect($response->getContent())->not->toContain('Spring campaign');
 })->with(['creative', 'team lead', 'freelancer']);
 
 it('sends an unverified user away from every project page', function () {

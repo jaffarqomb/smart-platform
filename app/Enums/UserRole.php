@@ -28,7 +28,7 @@ enum UserRole: string
     }
 
     /**
-     * Roles that see every project, its dates and its status (R4, section 4.1). Other roles get projects only from later steps.
+     * Roles that see every project, its dates and its status (R4, section 4.1). Other roles see only projects their tasks reach (section 4.2).
      */
     public function seesEveryProject(): bool
     {
