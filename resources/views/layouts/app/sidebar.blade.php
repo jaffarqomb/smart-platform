@@ -20,6 +20,11 @@
                             {{ __('Projects') }}
                         </flux:sidebar.item>
                     @endcan
+                    @if (auth()->user()->canAccessPanel(\Filament\Facades\Filament::getPanel('admin')))
+                        <flux:sidebar.item icon="shield-check" :href="route('filament.admin.pages.dashboard')">
+                            {{ __('Admin') }}
+                        </flux:sidebar.item>
+                    @endif
                 </flux:sidebar.group>
             </flux:sidebar.nav>
 
