@@ -1,0 +1,1 @@
+Smart Platform is an internal web platform for a creative agency to manage clients, projects, budgets and teams in one place, with task tracking, time logging, overtime approval and monthly finance exports planned.
